@@ -1174,6 +1174,46 @@ test('décision du site depuis awaiting_mentor : acceptée = intégrée, rejeté
     assert.deepEqual(await rejected.manager.applySiteDecision(ids.applicant, 'rejected', ids.rh), { found: true, changed: true, status: 'refused' });
 });
 
+const { nextDeadline } = await import('../dist/src/managers/schedulers/SchedulerRH.js');
+const DELAYS = { inactivityDays: 7, interviewDays: 3, mentorWaitDays: 2, periodDays: 14, mentorReminderDays: 3, retentionDays: 7 };
+const DAY_MS = 86400_000;
+
+test('prochaine échéance : une règle par étape, rappel suivant, clôture et désactivation', () => {
+    const t0 = Date.parse('2026-12-01T10:00:00Z');
+    const base = { pendingStatus: undefined, decisions: [], mentorship: undefined, lastActivityAt: new Date(t0), candidateAt: undefined, channelId: '1' };
+    const at = (d, ms) => assert.equal(nextDeadline(d, DELAYS)?.at.getTime(), ms);
+    assert.deepEqual(nextDeadline({ ...base, status: 'waiting_rsi' }, DELAYS), { at: new Date(t0 + 7 * DAY_MS), type: 'ticket_inactivity' });
+    assert.equal(nextDeadline({ ...base, status: 'review' }, DELAYS).type, 'ticket_inactivity');
+    const postulant = { ...base, status: 'postulant', decisions: [{ from: 'review', to: 'postulant', actorId: 'x', at: new Date(t0).toISOString() }] };
+    assert.deepEqual(nextDeadline(postulant, DELAYS), { at: new Date(t0 + 3 * DAY_MS), type: 'interview_reminder' });
+    at({ ...postulant, mentorship: { interviewRemindedAt: new Date(t0 + 3 * DAY_MS).toISOString() } }, t0 + 6 * DAY_MS);
+    assert.equal(nextDeadline({ ...base, status: 'postulant' }, DELAYS), null);
+    const waiting = { ...base, status: 'awaiting_mentor', mentorship: { waitingSince: new Date(t0).toISOString() } };
+    assert.deepEqual(nextDeadline(waiting, DELAYS), { at: new Date(t0 + 2 * DAY_MS), type: 'mentor_wait_reminder' });
+    assert.equal(nextDeadline({ ...waiting, mentorship: { ...waiting.mentorship, remindedAt: new Date().toISOString() } }, DELAYS), null);
+    const candidate = { ...base, status: 'candidate', candidateAt: new Date(t0) };
+    assert.deepEqual(nextDeadline(candidate, DELAYS), { at: new Date(t0 + 14 * DAY_MS), type: 'candidate_period_end' });
+    at({ ...candidate, mentorship: { periodExtraDays: 14 } }, t0 + 28 * DAY_MS);
+    const reminded = { ...candidate, mentorship: { periodRemindedAt: new Date(t0 + 15 * DAY_MS).toISOString() } };
+    assert.deepEqual(nextDeadline(reminded, DELAYS), { at: new Date(t0 + 18 * DAY_MS), type: 'candidate_period_reminder' });
+    const closed = { ...base, status: 'refused', decisions: [{ from: 'review', to: 'refused', actorId: 'x', at: new Date(t0).toISOString() }] };
+    assert.deepEqual(nextDeadline(closed, DELAYS), { at: new Date(t0 + 7 * DAY_MS), type: 'ticket_deletion' });
+    assert.equal(nextDeadline(closed, { ...DELAYS, retentionDays: 0 }), null);
+    assert.equal(nextDeadline({ ...closed, mentorship: { ticketDeletedAt: new Date().toISOString() } }, DELAYS), null);
+    assert.equal(nextDeadline({ ...closed, channelId: undefined }, DELAYS), null);
+    assert.equal(nextDeadline({ ...base, status: 'waiting_rsi', pendingStatus: 'expired' }, DELAYS), null);
+});
+
+test('le scheduler écrit la prochaine échéance dans mentorship en conservant les autres clés', async () => {
+    const f = fixture({ status: 'review' });
+    f.d.mentorship = { cleInconnue: 'conservee' };
+    f.manager.publishEngagement = async () => {};
+    await f.scheduler.checkRH();
+    assert.equal(f.d.mentorship.cleInconnue, 'conservee');
+    assert.equal(f.d.mentorship.nextDeadlineType, 'ticket_inactivity');
+    assert.equal(f.d.mentorship.nextDeadlineAt, new Date(f.d.lastActivityAt.getTime() + 7 * DAY_MS).toISOString());
+});
+
 test('le scheduler passe un Candidat déjà Membre au statut final et retire le rôle Candidat', async () => {
     const f = fixture({ status: 'candidate' });
     f.applicant.roles.cache.set(ids.candidate, { id: ids.candidate });

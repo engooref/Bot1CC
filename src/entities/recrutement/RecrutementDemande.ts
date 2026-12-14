@@ -9,6 +9,8 @@ export interface RecruitmentMentorship {
     mentoraChannelId?: string; mentoraMessageId?: string;
     /** Posé quand le salon d'admission d'un dossier clos a été supprimé (ticket #41) : plus aucune recréation. */
     ticketDeletedAt?: string;
+    /** Prochaine échéance automatique (rappel, fermeture ou suppression), écrite par le scheduler RH pour le site. */
+    nextDeadlineAt?: string; nextDeadlineType?: string;
     /** Annonce du nouveau Citoyen dans #bar déjà faite (une seule fois). */
     citizenAnnouncedAt?: string;
 }
