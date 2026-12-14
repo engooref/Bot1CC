@@ -980,7 +980,7 @@ test('action du site : matrice siteActionTarget, toutes les actions × tous les 
     }
     assert.equal(siteActionTarget('accept', 'postulant'), null);
     assert.equal(siteActionTarget('reopen', 'refused'), null);
-    assert.deepEqual([...PLANNED_SITE_ACTIONS], ['assign_mentor', 'reopen']);
+    assert.deepEqual([...PLANNED_SITE_ACTIONS], ['reopen']);
 });
 
 test('action du site : motif obligatoire pour refuser, 500 caractères au plus, facultatif ailleurs', () => {
@@ -992,6 +992,22 @@ test('action du site : motif obligatoire pour refuser, 500 caractères au plus, 
     assert.equal(siteActionReason('refuse', ` ${'x'.repeat(500)} `), 'x'.repeat(500));
     assert.equal(siteActionReason('validate_rsi', undefined), undefined);
     assert.equal(siteActionReason('validate_interview', '  RAS  '), 'RAS');
+});
+
+test('action du site assign_mentor : même chemin que le panneau RH, 409 pour un dossier modifié, hors étape ou mentor refusé', async () => {
+    const f = fixture({ status: 'candidate' });
+    const calls = [];
+    f.bot.parrainageManager = { async assign(...args) { calls.push(args); } };
+    assert.deepEqual(await f.manager.assignMentorFromSite(ids.applicant, ids.parrain, ids.rh, 'candidate'), { found: true, changed: true, status: 'candidate' });
+    assert.deepEqual(calls, [[1, ids.parrain, ids.rh, 0, 'Choisi depuis le site']]);
+    await assert.rejects(() => f.manager.assignMentorFromSite(ids.applicant, ids.parrain, ids.rh, 'postulant'), error => error instanceof SiteActionError && error.httpStatus === 409 && /a évolué/.test(error.message));
+    const early = fixture({ status: 'postulant' });
+    early.bot.parrainageManager = { async assign() { throw new Error('ne doit pas être appelé'); } };
+    await assert.rejects(() => early.manager.assignMentorFromSite(ids.applicant, ids.parrain, ids.rh, 'postulant'), error => error instanceof SiteActionError && error.httpStatus === 409);
+    f.bot.parrainageManager = { async assign() { throw new Error('Ce parrain n’est plus disponible'); } };
+    await assert.rejects(() => f.manager.assignMentorFromSite(ids.applicant, ids.parrain, ids.rh, 'candidate'), error => error instanceof SiteActionError && error.httpStatus === 409 && /plus disponible/.test(error.message));
+    const none = fixture({ noRequest: true });
+    assert.deepEqual(await none.manager.assignMentorFromSite(ids.applicant, ids.parrain, ids.rh, 'candidate'), { found: false, changed: false });
 });
 
 test('action du site : acteur RH ou administrateur seulement, absent du serveur refusé', async () => {

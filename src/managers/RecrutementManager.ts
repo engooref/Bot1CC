@@ -14,6 +14,7 @@ import { settingsService } from '../services/SettingsService.js';
 import { getManagerLogger } from '../logger.js';
 import { RHMember } from '../entities/rh/RHMember.js';
 import { RecrutementDemande, type RecrutementStatus } from '../entities/recrutement/RecrutementDemande.js';
+import { RecrutementParrainage } from '../entities/recrutement/RecrutementParrainage.js';
 import { closedTicketDue, closedTicketNotice, ticketDeleted, ticketMarker } from '../utils/ClosedTicket.js';
 import { staffLink } from '../utils/NotifyRH.js';
 import { editMemberOverwrite } from '../utils/PermissionOverwrites.js';
@@ -54,7 +55,9 @@ export function siteDecisionTarget(decision: SiteDecision, status: RecrutementSt
 
 export type SiteAction = 'validate_rsi' | 'validate_interview' | 'refuse';
 /** Actions du contrat `POST /recrutement/action` prévues dans d'autres lots : refusées tant qu'elles ne sont pas faites. */
-export const PLANNED_SITE_ACTIONS = ['assign_mentor', 'reopen'] as const;
+export const PLANNED_SITE_ACTIONS = ['reopen'] as const;
+/** Action du site qui ne change pas le statut : choix du mentor (même chemin que « Gérer le parrainage »). */
+export const SITE_ASSIGN_MENTOR = 'assign_mentor';
 export const SITE_ACTIONS: readonly SiteAction[] = ['validate_rsi', 'validate_interview', 'refuse'];
 export const SITE_ACTION_REASON_MAX = 500;
 export const RECRUITMENT_STATUSES: readonly RecrutementStatus[] = ['waiting_rsi', 'review', 'postulant', 'awaiting_mentor', 'candidate', 'refused', 'expired', 'integrated'];
@@ -248,6 +251,34 @@ export class RecrutementManager {
         }
         const current = await this.bot.db.getEm().findOne(RecrutementDemande, { id: found.id, guildId: this.bot.guild.id });
         return { found: true, changed: true, status: current?.status ?? found.status };
+    }
+
+    /**
+     * Choix du mentor depuis le site : même chemin que le panneau RH (`ParrainageManager.assign`), pas de changement de statut.
+     * `expectedStatus` est le statut affiché sur la fiche ; l'acteur doit avoir été vérifié par l'appelant (`isSiteActorStaff`).
+     * Dossier absent : `found: false`. Mentor refusé (rôle Parrain, pause, capacité, dossier modifié) : 409 avec le message du bot.
+     */
+    async assignMentorFromSite(discordId: string, mentorId: string, actorId: string, expectedStatus: RecrutementStatus):
+        Promise<{ found: boolean; changed: boolean; status?: RecrutementStatus }> {
+        const entityManager = this.bot.db.getEm();
+        const found = await entityManager.findOne(RecrutementDemande, { guildId: this.bot.guild.id, applicantId: discordId });
+        if (!found) return { found: false, changed: false };
+        if (found.status !== expectedStatus) {
+            throw new SiteActionError(409, `La candidature a évolué (statut actuel : ${recruitmentLabels[found.status] ?? found.status}). Actualisez la fiche.`);
+        }
+        if (found.status !== 'candidate' && found.status !== 'awaiting_mentor') {
+            throw new SiteActionError(409, `Un mentor ne peut pas être choisi pour une candidature au statut « ${recruitmentLabels[found.status] ?? found.status} ».`);
+        }
+        const parrainage = this.bot.parrainageManager;
+        if (!parrainage) throw new Error('Le suivi de parrainage n’est pas disponible.');
+        const current = await entityManager.findOne(RecrutementParrainage, { demande: found.id, endedAt: null });
+        try {
+            await parrainage.assign(found.id, mentorId, actorId, current?.id ?? 0, 'Choisi depuis le site');
+        } catch (error) {
+            throw new SiteActionError(409, error instanceof Error ? error.message : 'Affectation impossible.');
+        }
+        const after = await this.bot.db.getEm().findOne(RecrutementDemande, { id: found.id, guildId: this.bot.guild.id });
+        return { found: true, changed: true, status: after?.status ?? found.status };
     }
 
     async applyFromButton(interaction: ButtonInteraction) {

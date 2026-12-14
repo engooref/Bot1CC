@@ -124,7 +124,9 @@ Le bot est le seul à écrire le statut d'un dossier : le site demande une actio
 | `validate_interview` | `postulant` | `awaiting_mentor` (le ticket Mentora est ouvert par `resume()`) | facultatif |
 | `refuse` | `waiting_rsi`, `review`, `postulant`, `awaiting_mentor`, `candidate` | `refused` | **obligatoire**, 500 caractères au plus, consigné dans `decisions` (un candidat voit d'abord son parrainage clos) |
 
-`assign_mentor` et `reopen` sont prévus (lots 2 et 3) : ils répondent pour l'instant 400 « action non disponible ».
+**`assign_mentor`** (choix du mentor, sans changement de statut) : champs `discordId`, `actorId`, `expectedStatus` et **`mentorId`** (identifiant Discord du mentor). Réservé à un acteur RH ou administrateur (403 sinon). Dossier `candidate` ou `awaiting_mentor` uniquement ; il passe par `ParrainageManager.assign` (mêmes règles que « Gérer le parrainage » : rôle Parrain, pause, capacité, un seul mentor actif ; un mentor déjà en place est remplacé). Réponse 409 avec le message du bot si l'affectation est refusée. Réponse : `{ success: true, found, changed, status }`.
+
+`reopen` est prévu (lot 3) : il répond pour l'instant 400 « action non disponible ».
 
 Réponse : `{ success: true, found, changed, status }`, ou `found: false` si le dossier n'existe pas. Erreurs, avec un `message` lisible :
 
