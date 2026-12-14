@@ -2,7 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { BotManager } from '../../BotManager.js';
 import {
-  PLANNED_SITE_ACTIONS, RECRUITMENT_STATUSES, SITE_ACTIONS, SiteActionError, siteActionReason,
+  PLANNED_SITE_ACTIONS, RECRUITMENT_STATUSES, SITE_ACTIONS, SITE_ASSIGN_MENTOR, SiteActionError, siteActionReason,
   type SiteAction, type SiteDecision,
 } from '../../managers/RecrutementManager.js';
 import type { RecrutementStatus } from '../../entities/recrutement/RecrutementDemande.js';
@@ -47,11 +47,22 @@ export default function createRecrutementRouter(bot: BotManager): Router {
       if ((PLANNED_SITE_ACTIONS as readonly string[]).includes(action)) {
         return res.status(400).json({ success: false, message: 'action non disponible' });
       }
-      if (!(SITE_ACTIONS as readonly string[]).includes(action)) {
-        return res.status(400).json({ success: false, message: `action doit valoir ${SITE_ACTIONS.map((a) => `'${a}'`).join(', ')}` });
+      if (action !== SITE_ASSIGN_MENTOR && !(SITE_ACTIONS as readonly string[]).includes(action)) {
+        return res.status(400).json({ success: false, message: `action doit valoir ${[...SITE_ACTIONS, SITE_ASSIGN_MENTOR].map((a) => `'${a}'`).join(', ')}` });
       }
       if (!(RECRUITMENT_STATUSES as readonly string[]).includes(expectedStatus)) {
         return res.status(400).json({ success: false, message: 'expectedStatus est obligatoire et doit être un statut de candidature connu' });
+      }
+      if (action === SITE_ASSIGN_MENTOR) {
+        const mentorId = String(body.mentorId ?? '').trim();
+        if (!SNOWFLAKE.test(mentorId)) {
+          return res.status(400).json({ success: false, message: 'mentorId doit être un identifiant Discord' });
+        }
+        if (!await bot.recrutementManager.isSiteActorStaff(actorId)) {
+          return res.status(403).json({ success: false, message: 'Action réservée aux RH et administrateurs du serveur Discord' });
+        }
+        const assigned = await bot.recrutementManager.assignMentorFromSite(discordId, mentorId, actorId, expectedStatus as RecrutementStatus);
+        return res.json({ success: true, ...assigned });
       }
       siteActionReason(action as SiteAction, body.reason);
       if (!await bot.recrutementManager.isSiteActorStaff(actorId)) {
