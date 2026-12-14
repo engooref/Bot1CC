@@ -84,9 +84,12 @@ export async function requestSiteAcceptance(discordId: string, actorId: string, 
     }
 }
 const PERMISSIONS = ['ViewChannel', 'SendMessages', 'ReadMessageHistory'] as const;
-const AVIS: Record<ParrainAvis, string> = { favorable: 'Favorable', prolonger: 'À prolonger', defavorable: 'Défavorable' };
-/** Avis proposés au mentor : « prolonger » est désormais une décision des RH (il reste lisible dans les anciens bilans). */
-const AVIS_PROPOSES: ParrainAvis[] = ['favorable', 'defavorable'];
+const AVIS: Record<ParrainAvis, string> = { favorable: 'Favorable', prolonger: 'À prolonger', defavorable: 'Défavorable', retour: 'Retour du mentor' };
+/** Phrase résumant le dernier retour du mentor : un retour libre n'a pas d'avis favorable/défavorable (plan RH), les anciens bilans le gardent. */
+export function reviewSentence(review: { avis: ParrainAvis; comment: string }, bold = false): string {
+    if (review.avis === 'retour') return `Retour du mentor : ${review.comment}`;
+    return `Avis du mentor : ${bold ? `**${AVIS[review.avis]}**` : AVIS[review.avis]} — ${review.comment}`;
+}
 export function parrainCapacity(value: unknown): number {
     const n = Number(value);
     return Number.isInteger(n) && n > 0 && n <= 100 ? n : 2;
@@ -350,7 +353,7 @@ export class ParrainageManager {
         const result = await requestSiteAcceptance(d.applicantId, actorId);
         if (!result.ok) return result;
         const review = (await this.active(d.id))?.details?.reviews?.at(-1);
-        const opinion = review ? `Avis du mentor : ${AVIS[review.avis]} — ${review.comment}` : 'Avis du mentor : aucun bilan déposé';
+        const opinion = review ? reviewSentence(review) : 'Retour du mentor : aucun retour déposé';
         try {
             await this.bot.db.getEm().transactional(async em => {
                 const locked = await this.request(demandeId, em, true);
@@ -383,7 +386,7 @@ export class ParrainageManager {
         const a = await this.owned(attributionId, i.user.id);
         const latest = a.details?.reviews?.at(-1);
         await this.display(i, `**Candidat <@${a.demande.applicantId}>**\nAccompagné depuis le ${a.startedAt.toLocaleDateString('fr-FR')}\n${await this.periodLabel(a.demande)}\n${a.details?.relay ? 'Relais demandé aux RH.\n' : ''}${latest ? `Avis : ${AVIS[latest.avis]}\n${latest.comment}` : 'Aucun bilan déposé.'}`, [
-            select('review', AVIS_PROPOSES.map(value => ({ label: AVIS[value], value }))),
+            button('review', 'Transmettre mon retour'),
             button('relay', 'Demander un relais'), button('mine', 'Retour aux candidats'), button('home', 'Mon espace'),
             ...(a.demande.channelId && !ticketDeleted(a.demande) ? [{ type: T.Button as const, customId: 'parrain_ticket', label: 'Ouvrir le ticket', style: 'Link' as const, url: `https://discord.com/channels/${this.bot.guild.id}/${a.demande.channelId}` }] : []),
         ], { attributionId: a.id, userId: a.parrainId });
@@ -426,7 +429,7 @@ export class ParrainageManager {
             const reasonField: ModalField = { customId: 'reason', label: 'Motif (facultatif)', style: 'Paragraph', maxLength: 1000 };
             if (['pause', 'capacity', 'remove', 'close', 'relay', 'review', 'extend'].includes(action) || (action === 'selection' && data.mode === 'choose')) {
                 if (['remove', 'close', 'extend'].includes(action) || data.mode === 'choose') await this.requireStaff(i.user.id);
-                if (action === 'extend') return await this.form(i, data, 'save_extend', 'Prolonger la période', [
+                if (action === 'extend') return await this.form(i, data, 'save_extend', 'Reconduire la période', [
                     { customId: 'days', label: 'Nombre de jours à ajouter', style: 'Short', required: true, maxLength: 3, default: String(await extensionDays()) },
                 ]);
                 else if (['review', 'relay'].includes(action)) await this.owned(Number(data.attributionId), i.user.id);
@@ -438,9 +441,9 @@ export class ParrainageManager {
                     { customId: 'capacity', label: `Nombre de candidats (1 à ${await this.maxCapacity()})`, style: 'Short', required: true, maxLength: 3 },
                 ]);
                 if (action === 'selection' && i.isStringSelectMenu()) return await this.form(i, { ...data, selectedId: i.values[0] }, 'save_assign', 'Attribuer ce parrain', [reasonField]);
-                if (action === 'review' && i.isStringSelectMenu()) {
+                if (action === 'review') {
                     const a = await this.owned(Number(data.attributionId), i.user.id);
-                    return await this.form(i, { ...data, avis: i.values[0] }, 'save_review', 'Bilan confidentiel aux RH', [
+                    return await this.form(i, { ...data, avis: 'retour' }, 'save_review', 'Mon retour aux RH', [
                         { customId: 'reason', label: 'Intégration, esprit et découverte du corps', style: 'Paragraph', required: true, maxLength: 1000, default: a.details?.reviews?.at(-1)?.comment },
                     ]);
                 }
@@ -604,12 +607,12 @@ export class ParrainageManager {
     }
     /** MP au mentor actif avec un bouton vers le bilan ; MP fermés : repli dans le canal RH. */
     private async remindMentor(d: Demande, a: Attribution) {
-        const text = `La période de candidat de <@${d.applicantId}> est terminée. Donne ta décision : favorable ou défavorable, avec un commentaire.`;
+        const text = `La période de candidat de <@${d.applicantId}> est terminée. Transmets ton retour aux RH avec un commentaire libre.`;
         const member = await this.member(a.parrainId);
         if (!member) return false;
         try {
             const dm = await member.createDM();
-            const view = new View(this.bot, { guildId: d.guildId, actorId: a.parrainId, privatePanel: true, attributionId: a.id, userId: a.parrainId }, [button('candidate', 'Donner ma décision')]);
+            const view = new View(this.bot, { guildId: d.guildId, actorId: a.parrainId, privatePanel: true, attributionId: a.id, userId: a.parrainId }, [button('candidate', 'Transmettre mon retour')]);
             await view.send(dm, { content: text, allowedMentions: { parse: [] } });
         } catch (err: any) {
             if (err.code !== 50007) throw err;
@@ -781,7 +784,7 @@ export class ParrainageManager {
                             const current = await this.active(d.id, em);
                             const review = current?.details?.reviews?.filter(r => Date.parse(r.at) >= end.getTime()).at(-1);
                             if (reminderDue(d.mentorship.periodRemindedAt, end, now, interval)) {
-                                const avis = review ? `Avis du mentor : **${AVIS[review.avis]}** — ${review.comment}` : current ? `Le mentor <@${current.parrainId}> n’a pas encore donné sa décision.` : 'Aucun mentor n’est affecté.';
+                                const avis = review ? reviewSentence(review, true) : current ? `Le mentor <@${current.parrainId}> n’a pas encore donné sa décision.` : 'Aucun mentor n’est affecté.';
                                 await this.notifyRH(d, `**Période Candidat de ${formatDays(periodDays + (d.mentorship.periodExtraDays ?? 0))} terminée** pour <@${d.applicantId}>.\n${avis}\nLe dossier est à examiner par les RH ; aucun passage Citoyen automatique.\n${this.staffLink(d)}`);
                                 d.mentorship.periodRemindedAt = new Date(now).toISOString();
                                 d.needsSync = true;
