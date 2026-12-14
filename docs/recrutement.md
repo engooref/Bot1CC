@@ -32,7 +32,7 @@ Le salon RH doit être privé pour `@everyone`. Placer le rôle du bot au-dessus
 4. Dès l’ouverture, une fiche avec mention RH est publiée dans le fil Candidatures du salon RH. Elle comporte « Candidature RSI vérifiée et validée », « Refuser » et un lien vers le ticket. Le bouton facultatif du demandeur pour déclarer son dépôt ne conditionne pas la validation RH et ne stoppe pas l’expiration.
 5. La validation RSI par un RH pose `[P]` (avant, le pseudo ne change pas : `[A]` reste s’il est présent) et supprime l’expiration. Le message du ticket invite à organiser un entretien vocal. Sur la même fiche RH, le bouton devient « Valider l’entretien ».
 6. Après l’entretien, le RH valide : le dossier passe **directement** à `candidate` — préfixe `[C-1CC]`, rôle Candidat configuré attribué, rôle Postulant retiré, compte du site créé. Le panneau de parrainage s’ouvre aussitôt pour que le RH choisisse le mentor (« Gérer le parrainage »). Il n’y a plus d’étape « en attente de mentor » ni de nouveau ticket Mentora. Les dossiers déjà en `awaiting_mentor` (ancien circuit, ticket Mentora existant) restent traités comme avant jusqu’à leur affectation.
-7. Les RH choisissent le mentor depuis « Gérer le parrainage » : le mentor est ajouté au ticket d’adhésion du candidat. Pour les anciens dossiers en `awaiting_mentor`, le bouton « Je m’affecte » d’un ticket Mentora existant reste actif ; aucun nouveau ticket Mentora n’est créé.
+7. Un mentor s’engage lui-même avec le bouton **« Je m’affecte »** du message d’accueil du ticket Mentora (réservé au rôle Parrain, même effet qu’une affectation RH), ou un RH affecte un parrain depuis « Gérer le parrainage » : le dossier passe à `candidate` — préfixe `[C-1CC]`, rôle Candidat configuré attribué, rôle Postulant retiré. Le rôle Parrain perd l’accès au ticket Mentora, seul le mentor affecté le garde (en cas de remplacement, l’ancien est retiré). La fiche RH est mise à jour sur place.
 
 **Compte du site et profil RH** : le compte du site (`user`) est créé au passage `candidate`, une fois rôles et pseudo posés (`insertAndGetUser` sur le membre rechargé ; son nom est le pseudo Discord du moment, donc `[C-1CC] Nom`, mis à jour aux synchronisations suivantes). L’opération est rejouable par la reprise automatique. Aucun compte ni profil RH (`rhmember`) n’est créé aux étapes `review` et `postulant`, et le bot ne crée plus de profil RH `Candidatures` : le profil RH est créé à l’acceptation, par le site. Les anciens profils `Candidatures` existent encore et ne sont ni migrés ni supprimés.
 
@@ -65,10 +65,10 @@ Le scheduler retire aussi `[A]` après la durée `bot.recrutement.arrival_days` 
 | `bot.recrutement.arrival_days` | 7 | Durée du préfixe `[A]` |
 | `bot.recrutement.ticket_inactivity_days` | 7 | Inactivité du ticket avant expiration |
 | `bot.recrutement.mentor_wait_days` | 2 | Attente d’un parrain avant rappel aux RH |
-| `bot.recrutement.candidate_period_days` | 30 | Durée de la période de candidat |
+| `bot.recrutement.candidate_period_days` | 14 | Durée de la période de candidat |
 | `bot.recrutement.extension_days` | 14 | Durée de prolongation pré-remplie dans le formulaire « Prolonger » de la fiche RH (modifiable par le RH) |
 | `bot.recrutement.mentor_reminder_days` | 3 | Intervalle des relances (mentor et RH) une fois la période échue |
-| `bot.recrutement.closed_ticket_retention_days` | 30 | Conservation d’un ticket clos (voir « Tickets clos » ci-dessous). **0 ou négatif = suppression désactivée** |
+| `bot.recrutement.closed_ticket_retention_days` | 7 | Conservation d’un ticket clos (voir « Tickets clos » ci-dessous). **0 ou négatif = suppression désactivée** |
 
 Une valeur absente, nulle, négative ou non numérique retombe sur le défaut et est journalisée, sans erreur. Les messages du ticket affichent la durée configurée (« 1 jour » au singulier). Les clés sont déclarées côté site ; exemple au format du registre : `docs/app_settings/bot_recrutement_delais.json`.
 Le scheduler retire aussi `[A]` sept jours après l’arrivée, indépendamment du ticket, sans retirer `[P]` ou `[C-1CC]`. `[P]` n’est posé qu’à la validation RSI par les RH ; avant, le pseudo n’est pas modifié.
@@ -77,10 +77,10 @@ Les demandes disposent d’une contrainte unique serveur/demandeur et d’un ver
 
 ### Tickets clos : suppression et annonce (ticket #41)
 
-Décision du propriétaire : un ticket clos (refusé, expiré, intégré, ou candidat devenu membre) est **supprimé** `bot.recrutement.closed_ticket_retention_days` jours (30 par défaut) après la clôture. **L’historique du ticket est alors perdu.** Le passage du scheduler RH (`checkRH()`, toutes les 5 minutes) applique la règle ainsi :
+Décision du propriétaire : un ticket clos (refusé, expiré, intégré, ou candidat devenu membre) est **supprimé** `bot.recrutement.closed_ticket_retention_days` jours (7 par défaut) après la clôture. **L’historique du ticket est alors perdu.** Le passage du scheduler RH (`checkRH()`, toutes les 5 minutes) applique la règle ainsi :
 
 - **Interrupteur** : paramètre à `0` ou négatif = aucune suppression et aucune annonce.
-- **Plafond** : 5 suppressions au plus par passage. Au premier passage après le déploiement, tous les tickets clos depuis plus de 30 jours sont dus : ils partent par paquets de 5 (un passage toutes les 5 minutes) et n’ont jamais reçu l’annonce. Pour les épargner, mettre le paramètre à 0 sur le site avant la fusion. Un salon refusé par la vérification ci-dessous ne consomme pas le plafond.
+- **Plafond** : 5 suppressions au plus par passage. Au premier passage après le déploiement, tous les tickets clos depuis plus de 7 jours sont dus : ils partent par paquets de 5 (un passage toutes les 5 minutes) et n’ont jamais reçu l’annonce. Pour les épargner, mettre le paramètre à 0 sur le site avant la fusion. Un salon refusé par la vérification ci-dessous ne consomme pas le plafond.
 - **Vérification du sujet** : le salon n’est supprimé que si son sujet est exactement `recrutement:<guilde>:<id du dossier>` (et s’il est textuel). Sinon rien n’est supprimé ni marqué (avertissement journalisé, nouvel essai au passage suivant). Un salon inconnu de Discord (supprimé à la main, erreur 10003) est considéré comme déjà supprimé : `ticketDeletedAt` est posé sans erreur.
 - **Dossier rouvert** : la condition est revérifiée sous verrou SQL juste avant la suppression ; un dossier revenu à un statut ouvert n’est pas supprimé.
 - **Journalisation** : l’identifiant du dossier uniquement (aucun pseudo ni identifiant Discord).
