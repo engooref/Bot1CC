@@ -6,7 +6,7 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_ARRIVAL_DAYS = 7;
 export const DEFAULT_TICKET_INACTIVITY_DAYS = 7;
 export const DEFAULT_MENTOR_WAIT_DAYS = 2;
-export const DEFAULT_CANDIDATE_PERIOD_DAYS = 30;
+export const DEFAULT_CANDIDATE_PERIOD_DAYS = 14;
 export const DEFAULT_EXTENSION_DAYS = 14;
 export const DEFAULT_MENTOR_REMINDER_DAYS = 3;
 
@@ -47,7 +47,7 @@ export async function readDelayDays(key: DelayKey, fallback: number): Promise<nu
     return days;
 }
 
-export const DEFAULT_CLOSED_TICKET_RETENTION_DAYS = 30;
+export const DEFAULT_CLOSED_TICKET_RETENTION_DAYS = 7;
 
 /**
  * Délai de conservation d'un ticket clos. 0 ou négatif = suppression désactivée (interrupteur de sécurité) ;

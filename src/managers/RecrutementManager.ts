@@ -14,10 +14,10 @@ import { settingsService } from '../services/SettingsService.js';
 import { getManagerLogger } from '../logger.js';
 import { RHMember } from '../entities/rh/RHMember.js';
 import { RecrutementDemande, type RecrutementStatus } from '../entities/recrutement/RecrutementDemande.js';
+import { RecrutementParrainage } from '../entities/recrutement/RecrutementParrainage.js';
 import { closedTicketDue, closedTicketNotice, ticketDeleted, ticketMarker } from '../utils/ClosedTicket.js';
 import { staffLink } from '../utils/NotifyRH.js';
 import { editMemberOverwrite } from '../utils/PermissionOverwrites.js';
-import ParrainageView, { mentoraEmbed } from '../view/ParrainageView.js';
 import RecrutementView, { RecruitmentActions, recruitmentLabels } from '../view/RecrutementView.js';
 
 const TICKET_PERMISSIONS = [P.ViewChannel, P.SendMessages, P.ReadMessageHistory];
@@ -32,7 +32,8 @@ export function recruitmentTarget(action: string, status: RecrutementStatus): Re
         return 'postulant';
     }
     if (action === RecruitmentActions.Interview && status === 'postulant') {
-        return 'awaiting_mentor';
+        // Plan RH : l'entretien validé donne tout de suite [C-1CC] et le rôle Candidat ; le mentor est choisi ensuite par les RH.
+        return 'candidate';
     }
     if (action === RecruitmentActions.ConfirmRefuse && (status === 'waiting_rsi' || status === 'review' || status === 'postulant')) {
         return 'refused';
@@ -43,18 +44,20 @@ export type SiteDecision = 'accepted' | 'rejected';
 
 /**
  * Décision prise sur le site (onglet RH > Candidatures) : statut cible de la demande, ou null si rien à faire.
- * Acceptée : les demandes encore en phase Postulant sont clôturées en « integrated » ; un Candidat est
- * clôturé par le suivi de parrainage dès qu'il porte le rôle Membre. Rejetée : refus à tout stade avant l'intégration.
+ * Acceptée : toute demande en cours, Candidat compris, passe à « integrated » (statut final Citoyen). Rejetée : refus à tout stade
+ * avant l'intégration.
  */
 export function siteDecisionTarget(decision: SiteDecision, status: RecrutementStatus): RecrutementStatus | null {
     const inProgress = status === 'waiting_rsi' || status === 'review' || status === 'postulant' || status === 'awaiting_mentor';
-    if (decision === 'accepted') return inProgress ? 'integrated' : null;
+    if (decision === 'accepted') return inProgress || status === 'candidate' ? 'integrated' : null;
     return inProgress || status === 'candidate' ? 'refused' : null;
 }
 
 export type SiteAction = 'validate_rsi' | 'validate_interview' | 'refuse';
 /** Actions du contrat `POST /recrutement/action` prévues dans d'autres lots : refusées tant qu'elles ne sont pas faites. */
-export const PLANNED_SITE_ACTIONS = ['assign_mentor', 'reopen'] as const;
+export const PLANNED_SITE_ACTIONS = ['reopen'] as const;
+/** Action du site qui ne change pas le statut : choix du mentor (même chemin que « Gérer le parrainage »). */
+export const SITE_ASSIGN_MENTOR = 'assign_mentor';
 export const SITE_ACTIONS: readonly SiteAction[] = ['validate_rsi', 'validate_interview', 'refuse'];
 export const SITE_ACTION_REASON_MAX = 500;
 export const RECRUITMENT_STATUSES: readonly RecrutementStatus[] = ['waiting_rsi', 'review', 'postulant', 'awaiting_mentor', 'candidate', 'refused', 'expired', 'integrated'];
@@ -65,7 +68,7 @@ export const RECRUITMENT_STATUSES: readonly RecrutementStatus[] = ['waiting_rsi'
  */
 export function siteActionTarget(action: SiteAction, status: RecrutementStatus): RecrutementStatus | null {
     if (action === 'validate_rsi') return status === 'waiting_rsi' || status === 'review' ? 'postulant' : null;
-    if (action === 'validate_interview') return status === 'postulant' ? 'awaiting_mentor' : null;
+    if (action === 'validate_interview') return status === 'postulant' ? 'candidate' : null;
     if (action === 'refuse') {
         return status === 'waiting_rsi' || status === 'review' || status === 'postulant' || status === 'awaiting_mentor' || status === 'candidate'
             ? 'refused' : null;
@@ -160,8 +163,9 @@ export class RecrutementManager {
         if (!found) {
             return { found: false, changed: false };
         }
-        if (decision === 'rejected' && found.status === 'candidate') {
-            await this.bot.parrainageManager?.closeForRequest(found.id, actorId, 'Candidature rejetée depuis le site');
+        if (found.status === 'candidate') {
+            // Le suivi de parrainage est clôturé avant le changement de statut (acceptation comme rejet).
+            await this.bot.parrainageManager?.closeForRequest(found.id, actorId, decision === 'accepted' ? 'Admission finalisée depuis le site' : 'Candidature rejetée depuis le site');
         }
         const reason = decision === 'accepted' ? 'Acceptée depuis le site.' : 'Rejetée depuis le site.';
         const changed = await this.withLockedRequest(found.id, async (demande, entityManager) => {
@@ -248,6 +252,34 @@ export class RecrutementManager {
         }
         const current = await this.bot.db.getEm().findOne(RecrutementDemande, { id: found.id, guildId: this.bot.guild.id });
         return { found: true, changed: true, status: current?.status ?? found.status };
+    }
+
+    /**
+     * Choix du mentor depuis le site : même chemin que le panneau RH (`ParrainageManager.assign`), pas de changement de statut.
+     * `expectedStatus` est le statut affiché sur la fiche ; l'acteur doit avoir été vérifié par l'appelant (`isSiteActorStaff`).
+     * Dossier absent : `found: false`. Mentor refusé (rôle Parrain, pause, capacité, dossier modifié) : 409 avec le message du bot.
+     */
+    async assignMentorFromSite(discordId: string, mentorId: string, actorId: string, expectedStatus: RecrutementStatus):
+        Promise<{ found: boolean; changed: boolean; status?: RecrutementStatus }> {
+        const entityManager = this.bot.db.getEm();
+        const found = await entityManager.findOne(RecrutementDemande, { guildId: this.bot.guild.id, applicantId: discordId });
+        if (!found) return { found: false, changed: false };
+        if (found.status !== expectedStatus) {
+            throw new SiteActionError(409, `La candidature a évolué (statut actuel : ${recruitmentLabels[found.status] ?? found.status}). Actualisez la fiche.`);
+        }
+        if (found.status !== 'candidate' && found.status !== 'awaiting_mentor') {
+            throw new SiteActionError(409, `Un mentor ne peut pas être choisi pour une candidature au statut « ${recruitmentLabels[found.status] ?? found.status} ».`);
+        }
+        const parrainage = this.bot.parrainageManager;
+        if (!parrainage) throw new Error('Le suivi de parrainage n’est pas disponible.');
+        const current = await entityManager.findOne(RecrutementParrainage, { demande: found.id, endedAt: null });
+        try {
+            await parrainage.assign(found.id, mentorId, actorId, current?.id ?? 0, 'Choisi depuis le site');
+        } catch (error) {
+            throw new SiteActionError(409, error instanceof Error ? error.message : 'Affectation impossible.');
+        }
+        const after = await this.bot.db.getEm().findOne(RecrutementDemande, { id: found.id, guildId: this.bot.guild.id });
+        return { found: true, changed: true, status: after?.status ?? found.status };
     }
 
     async applyFromButton(interaction: ButtonInteraction) {
@@ -362,54 +394,25 @@ export class RecrutementManager {
         }
     }
 
-    /** Ticket Mentora d'un dossier en attente de mentor : idempotent grâce au marqueur placé dans le sujet du salon. */
-    private async ensureMentoraTicket(demande: RecrutementDemande, entityManager: EntityManager) {
-        if (demande.mentorship?.mentoraChannelId && demande.mentorship.mentoraMessageId) return;
-        const staffRoleId = await this.getStaffRoleId();
-        const parrainRoleId = await settingsService.getString(SettingKeys.bot.recrutement.roleParrain);
-        if (!/^\d{17,20}$/.test(parrainRoleId ?? '') || parrainRoleId === this.bot.guild.id || !await this.bot.guild.roles.fetch(parrainRoleId)) {
-            throw new Error(`Le paramètre ${SettingKeys.bot.recrutement.roleParrain} doit désigner le rôle Parrain.`);
+    /**
+     * Annonce l'arrivée d'un nouveau Citoyen dans #bar (`bot.channels.bar`), une seule fois par dossier. Paramètre absent : rien.
+     * Seul un dossier passé par l'étape Candidat (`candidateAt`) est annoncé. Un échec n'annule pas l'admission : il est journalisé et une reprise ultérieure du dossier retente l'annonce.
+     */
+    private async announceCitizen(demande: RecrutementDemande, entityManager: EntityManager) {
+        if (demande.mentorship?.citizenAnnouncedAt) return;
+        const channelId = await settingsService.getString(SettingKeys.bot.channels.bar);
+        if (!channelId) return;
+        try {
+            const channel = await this.getTextChannel(channelId);
+            await channel.send({
+                content: `Bienvenue parmi nous, <@${demande.applicantId}> : tu es désormais Citoyen du 1CC !`,
+                allowedMentions: { users: [demande.applicantId], parse: [] },
+            });
+            demande.mentorship = { ...demande.mentorship, citizenAnnouncedAt: new Date().toISOString() };
+            await entityManager.flush();
+        } catch (error) {
+            await this.logger.error({ err: error, demandeId: demande.id }, 'Annonce du nouveau Citoyen impossible');
         }
-        const me = await this.bot.guild.members.fetchMe();
-        if (!me.permissions.has([P.ManageRoles, P.ManageNicknames, P.ManageChannels])) {
-            throw new Error('Le bot doit pouvoir gérer les rôles, pseudos et salons.');
-        }
-        let ticket = demande.mentorship?.mentoraChannelId ? await this.bot.guild.channels.fetch(demande.mentorship.mentoraChannelId).catch(() => null) : null;
-        if (ticket && ticket.type !== ChannelType.GuildText) ticket = null;
-        if (!ticket) {
-            const categoryId = await settingsService.getString(SettingKeys.bot.recrutement.categoryMentora);
-            const category = categoryId ? await this.bot.guild.channels.fetch(categoryId) : null;
-            if (!category || category.type !== ChannelType.GuildCategory || !category.permissionsFor(me)?.has(P.ManageChannels)) {
-                throw new Error(`${SettingKeys.bot.recrutement.categoryMentora} doit désigner une catégorie gérable.`);
-            }
-            const marker = `mentora:${demande.guildId}:${demande.id}`;
-            const channels = await this.bot.guild.channels.fetch();
-            ticket = (channels.find(c => c?.type === ChannelType.GuildText && c.topic === marker) as TextChannel | undefined) ?? null;
-            if (!ticket) {
-                const member = await this.bot.guild.members.fetch(demande.applicantId);
-                ticket = await this.bot.guild.channels.create({
-                    name: `mentora-${member.user.username}`.slice(0, 100), type: ChannelType.GuildText,
-                    parent: category.id, topic: marker,
-                    permissionOverwrites: [
-                        { id: this.bot.guild.id, deny: [P.ViewChannel] },
-                        { id: demande.applicantId, allow: TICKET_PERMISSIONS },
-                        { id: parrainRoleId, allow: TICKET_PERMISSIONS },
-                        { id: staffRoleId, allow: TICKET_PERMISSIONS },
-                        { id: me.id, allow: [...TICKET_PERMISSIONS, P.ManageChannels, P.ManageMessages, P.EmbedLinks] },
-                    ],
-                });
-            }
-        }
-        demande.mentorship = { ...demande.mentorship, mentoraChannelId: ticket.id };
-        await entityManager.flush();
-        const channel = await this.getTextChannel(ticket.id);
-        const welcome = await ParrainageView.mentora(this.bot, demande).send(channel, {
-            content: `<@${demande.applicantId}>`,
-            embeds: [mentoraEmbed(demande)],
-            allowedMentions: { users: [demande.applicantId], parse: [] },
-        });
-        demande.mentorship = { ...demande.mentorship, mentoraMessageId: welcome.id };
-        await entityManager.flush();
     }
 
     private async syncPostulantAccess(demande: RecrutementDemande, entityManager: EntityManager) {
@@ -474,7 +477,15 @@ export class RecrutementManager {
             return;
         }
         if (target === 'integrated') {
-            return; // Déjà membre : aucun rôle ni accès à modifier.
+            // Membre accepté : seul le rôle Candidat, devenu inutile, est retiré (Membre et [1CC] sont posés par le site).
+            const candidateRoleId = await settingsService.getString(SettingKeys.bot.recrutement.roleCandidat);
+            if (!candidateRoleId) return;
+            const member = await this.bot.guild.members.fetch({ user: demande.applicantId, force: true }).catch((err: { code?: number }) => {
+                if (err.code === 10007) return null;
+                throw err;
+            });
+            if (member?.roles.cache.has(candidateRoleId)) await member.roles.remove(candidateRoleId, 'Admission finalisée');
+            return;
         }
         const ticket = await this.getTextChannel(demande.channelId!);
         if (target === 'expired') {
@@ -574,10 +585,8 @@ export class RecrutementManager {
                     demande.needsSync = true;
                     await entityManager.flush();
                 }
-                // Après l'enregistrement du statut : une erreur de configuration ne bloque pas la transition (reprise par le scheduler).
-                if (demande.status === 'awaiting_mentor') {
-                    await this.ensureMentoraTicket(demande, entityManager);
-                }
+                if (demande.status === 'integrated' && demande.candidateAt) await this.announceCitizen(demande, entityManager);
+                // Plus aucun ticket Mentora n'est créé (plan RH) : seuls les tickets existants des anciens dossiers sont gérés.
                 if (!['waiting_rsi', 'review'].includes(demande.status) && Object.keys(demande.postulantChannelAccess ?? {}).length) {
                     await this.syncPostulantAccess(demande, entityManager);
                 }
@@ -662,7 +671,7 @@ export class RecrutementManager {
             review: 'Votre dépôt de candidature RSI a bien été déclaré. Merci de patienter : les RH vont vérifier votre candidature et poursuivre le processus avec vous.',
             postulant: `Les RH ont validé votre candidature RSI. La prochaine étape est un entretien vocal avec les RH : convenez d’un rendez-vous dans ce ticket. Les salons autorisés au rôle Postulant sont désormais accessibles. Le délai d’expiration de ${delai} ne s’applique plus.`,
             awaiting_mentor: `Les RH ont validé votre entretien. Un ticket Mentora est ouvert${demande.mentorship?.mentoraChannelId ? ` : <#${demande.mentorship.mentoraChannelId}>` : ''}. Vous restez Postulant [P] jusqu’à l’engagement d’un mentor.`,
-            candidate: 'Votre mentor est engagé : vous êtes désormais Candidat. Votre préfixe est [C-1CC] et votre rôle Candidat vous a été attribué.',
+            candidate: 'Votre entretien est validé : vous êtes désormais Candidat. Votre préfixe est [C-1CC] et votre rôle Candidat vous a été attribué. Les RH vous attribuent un mentor.',
             refused: 'Les RH ont refusé votre candidature. Votre parcours de recrutement est terminé.',
             expired: `Votre ticket a été fermé après ${delai} sans activité. Votre rôle Postulant a été retiré.`,
         };
@@ -707,7 +716,7 @@ export class RecrutementManager {
             details.push(`Votre entretien est validé. Un ticket Mentora est ouvert${demande.mentorship?.mentoraChannelId ? ` : <#${demande.mentorship.mentoraChannelId}>` : ''}. Vous restez Postulant [P] jusqu’à l’engagement d’un mentor.`);
         }
         if (demande.status === 'candidate') {
-            details.push('Votre passage Candidat est validé. Les RH organisent votre parrainage pour découvrir l’ensemble du 1CC.');
+            details.push('Votre entretien est validé : vous êtes Candidat. Les RH vous attribuent un mentor pour découvrir l’ensemble du 1CC.');
         }
         const closedNotice = closedTicketNotice(demande, await closedTicketRetentionDays());
         if (closedNotice) details.push(closedNotice);

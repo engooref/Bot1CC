@@ -173,12 +173,12 @@ test('declaration RSI puis deux validations RH : rôles, dates, profil et bouton
     assert.equal(f.d.status, 'postulant'); assert.equal(f.applicant.displayName, '[P] Alice');
     assert.equal(f.operations.some(x => x[0] === 'profile' || x[0] === 'user'), false);
     await f.run(A.Interview, ids.rh);
-    assert.equal(f.d.status, 'awaiting_mentor'); assert.equal(f.d.candidateAt, undefined);
-    assert.equal(f.applicant.displayName, '[P] Alice');
+    assert.equal(f.d.status, 'candidate'); assert.ok(f.d.candidateAt);
+    assert.equal(f.applicant.displayName, '[C-1CC] Alice');
     assert.equal(f.applicant.roles.cache.has(ids.unrelated), true);
     assert.equal(f.applicant.roles.cache.has(ids.official), false);
-    assert.equal(f.applicant.roles.cache.has(ids.postulant), true);
-    assert.equal(f.applicant.roles.cache.has(ids.candidate), false);
+    assert.equal(f.applicant.roles.cache.has(ids.postulant), false);
+    assert.equal(f.applicant.roles.cache.has(ids.candidate), true);
     assert.ok(f.contexts.some(c => c.customId === A.Submit && c.data.demandeId === 1));
     assert.ok(f.contexts.some(c => c.customId === A.Interview));
 });
@@ -418,10 +418,6 @@ test('transition fiable même si le cache Discord ne reflète pas encore le rôl
         else remoteRoles.delete(value);
     };
     await f.run(A.Interview, ids.rh);
-    assert.equal(f.d.status, 'awaiting_mentor');
-    f.d.pendingStatus = 'candidate';
-    f.d.decisions.push({ from: 'awaiting_mentor', to: 'candidate', actorId: ids.rh, at: new Date().toISOString(), reason: 'Mentor affecté' });
-    await f.manager.resume(1);
     assert.equal(f.d.status, 'candidate');
     assert.ok(remoteRoles.has(ids.candidate));
     assert.ok(remoteRoles.has(ids.unrelated));
@@ -575,10 +571,10 @@ test('parcours direct : ouverture, notification RH, validation RSI puis entretie
     assert.equal(d.notificationMessageId, notificationId);
     assert.ok(f.contexts.some(c => c.customId === A.Interview));
     await f.run(A.Interview, ids.rh);
-    assert.equal(d.status, 'awaiting_mentor');
-    assert.equal(f.applicant.displayName, '[P] Alice');
-    assert.equal(f.applicant.roles.cache.has(ids.postulant), true);
-    assert.equal(f.applicant.roles.cache.has(ids.candidate), false);
+    assert.equal(d.status, 'candidate');
+    assert.equal(f.applicant.displayName, '[C-1CC] Alice');
+    assert.equal(f.applicant.roles.cache.has(ids.postulant), false);
+    assert.equal(f.applicant.roles.cache.has(ids.candidate), true);
     assert.equal(d.notificationMessageId, notificationId);
 });
 
@@ -696,7 +692,7 @@ test('dépôt RSI et validations RH : annonces visibles dans le ticket sans doub
     for (const [action, actor, expected] of [
         [A.Submit, ids.applicant, /Merci de patienter/],
         [A.Validate, ids.rh, /entretien vocal/],
-        [A.Interview, ids.rh, /ticket Mentora est ouvert/],
+        [A.Interview, ids.rh, /vous êtes désormais Candidat/],
     ]) {
         await f.run(action, actor);
         const decision = f.d.decisions.at(-1);
@@ -816,14 +812,14 @@ test('entretien accepté ouvre le panneau de parrainage sans attendre une attrib
     const f = fixture({ status: 'postulant' });
     const panels = [];
     f.bot.parrainageManager = {
-        summary: async () => 'Parrain à attribuer',
+        summary: async () => 'Parrain à attribuer', periodEnded: async () => false,
         async staffPanel(interaction, demandeId, accepted) {
             panels.push({ demandeId, accepted });
             await interaction.editReply('Choisir un parrain ou attribuer plus tard');
         },
     };
     const response = await f.run(A.Interview, ids.rh);
-    assert.equal(f.d.status, 'awaiting_mentor');
+    assert.equal(f.d.status, 'candidate');
     assert.ok(f.d.mentorship.waitingSince);
     assert.deepEqual(panels, [{ demandeId: f.d.id, accepted: true }]);
     assert.match(response.response, /plus tard/);
@@ -913,7 +909,7 @@ test('décision du site : statut cible selon la décision et l\'étape', () => {
         assert.equal(siteDecisionTarget('accepted', status), 'integrated', status);
         assert.equal(siteDecisionTarget('rejected', status), 'refused', status);
     }
-    assert.equal(siteDecisionTarget('accepted', 'candidate'), null);
+    assert.equal(siteDecisionTarget('accepted', 'candidate'), 'integrated');
     assert.equal(siteDecisionTarget('rejected', 'candidate'), 'refused');
     for (const status of ['refused', 'expired', 'integrated']) {
         assert.equal(siteDecisionTarget('accepted', status), null, status);
@@ -939,9 +935,14 @@ test('décision du site : acceptation d\'une demande Postulant = intégrée, san
     assert.equal(f.operations.some(x => x[0] === 'remove-role'), false);
 });
 
-test('décision du site : acceptation d\'un Candidat laissée au suivi de parrainage, rejet = parrainage clôturé puis refus', async () => {
+test('décision du site : acceptation d\'un Candidat = parrainage clôturé, statut final intégré, rôle Candidat retiré ; rejet = parrainage clôturé puis refus', async () => {
     const accepted = fixture({ status: 'candidate' });
-    assert.deepEqual(await accepted.manager.applySiteDecision(ids.applicant, 'accepted', ids.rh), { found: true, changed: false, status: 'candidate' });
+    accepted.applicant.roles.cache.set(ids.candidate, { id: ids.candidate });
+    const closedOnAccept = [];
+    accepted.bot.parrainageManager = { async closeForRequest(...args) { closedOnAccept.push(args); } };
+    assert.deepEqual(await accepted.manager.applySiteDecision(ids.applicant, 'accepted', ids.rh), { found: true, changed: true, status: 'integrated' });
+    assert.deepEqual(closedOnAccept, [[1, ids.rh, 'Admission finalisée depuis le site']]);
+    assert.equal(accepted.applicant.roles.cache.has(ids.candidate), false);
     const rejected = fixture({ status: 'candidate' });
     const closed = [];
     rejected.bot.parrainageManager = { async closeForRequest(...args) { closed.push(args); } };
@@ -970,7 +971,7 @@ const ALL_STATUSES = ['waiting_rsi', 'review', 'postulant', 'awaiting_mentor', '
 test('action du site : matrice siteActionTarget, toutes les actions × tous les statuts, statut inconnu sans transition', () => {
     const expected = {
         validate_rsi: { waiting_rsi: 'postulant', review: 'postulant' },
-        validate_interview: { postulant: 'awaiting_mentor' },
+        validate_interview: { postulant: 'candidate' },
         refuse: { waiting_rsi: 'refused', review: 'refused', postulant: 'refused', awaiting_mentor: 'refused', candidate: 'refused' },
     };
     assert.deepEqual([...SITE_ACTIONS].sort(), Object.keys(expected).sort());
@@ -980,7 +981,7 @@ test('action du site : matrice siteActionTarget, toutes les actions × tous les 
     }
     assert.equal(siteActionTarget('accept', 'postulant'), null);
     assert.equal(siteActionTarget('reopen', 'refused'), null);
-    assert.deepEqual([...PLANNED_SITE_ACTIONS], ['assign_mentor', 'reopen']);
+    assert.deepEqual([...PLANNED_SITE_ACTIONS], ['reopen']);
 });
 
 test('action du site : motif obligatoire pour refuser, 500 caractères au plus, facultatif ailleurs', () => {
@@ -994,6 +995,22 @@ test('action du site : motif obligatoire pour refuser, 500 caractères au plus, 
     assert.equal(siteActionReason('validate_interview', '  RAS  '), 'RAS');
 });
 
+test('action du site assign_mentor : même chemin que le panneau RH, 409 pour un dossier modifié, hors étape ou mentor refusé', async () => {
+    const f = fixture({ status: 'candidate' });
+    const calls = [];
+    f.bot.parrainageManager = { async assign(...args) { calls.push(args); } };
+    assert.deepEqual(await f.manager.assignMentorFromSite(ids.applicant, ids.parrain, ids.rh, 'candidate'), { found: true, changed: true, status: 'candidate' });
+    assert.deepEqual(calls, [[1, ids.parrain, ids.rh, 0, 'Choisi depuis le site']]);
+    await assert.rejects(() => f.manager.assignMentorFromSite(ids.applicant, ids.parrain, ids.rh, 'postulant'), error => error instanceof SiteActionError && error.httpStatus === 409 && /a évolué/.test(error.message));
+    const early = fixture({ status: 'postulant' });
+    early.bot.parrainageManager = { async assign() { throw new Error('ne doit pas être appelé'); } };
+    await assert.rejects(() => early.manager.assignMentorFromSite(ids.applicant, ids.parrain, ids.rh, 'postulant'), error => error instanceof SiteActionError && error.httpStatus === 409);
+    f.bot.parrainageManager = { async assign() { throw new Error('Ce parrain n’est plus disponible'); } };
+    await assert.rejects(() => f.manager.assignMentorFromSite(ids.applicant, ids.parrain, ids.rh, 'candidate'), error => error instanceof SiteActionError && error.httpStatus === 409 && /plus disponible/.test(error.message));
+    const none = fixture({ noRequest: true });
+    assert.deepEqual(await none.manager.assignMentorFromSite(ids.applicant, ids.parrain, ids.rh, 'candidate'), { found: false, changed: false });
+});
+
 test('action du site : acteur RH ou administrateur seulement, absent du serveur refusé', async () => {
     const f = fixture();
     assert.equal(await f.manager.isSiteActorStaff(ids.rh), true);
@@ -1002,14 +1019,14 @@ test('action du site : acteur RH ou administrateur seulement, absent du serveur 
     assert.equal(await f.manager.isSiteActorStaff(ids.unrelated), false);
 });
 
-test('action du site : validate_rsi puis validate_interview, motif consigné, ticket Mentora ouvert', async () => {
+test('action du site : validate_rsi puis validate_interview, motif consigné, passage direct à Candidat', async () => {
     const f = fixture({ status: 'review' });
     assert.deepEqual(await f.manager.applySiteAction(ids.applicant, 'validate_rsi', ids.rh, 'review'), { found: true, changed: true, status: 'postulant' });
     assert.equal(f.d.status, 'postulant'); assert.equal(f.d.pendingStatus, undefined);
     assert.ok(f.d.submittedAt);
     assert.equal(f.d.decisions.at(-1).actorId, ids.rh);
     assert.equal(f.d.decisions.at(-1).reason, undefined);
-    assert.deepEqual(await f.manager.applySiteAction(ids.applicant, 'validate_interview', ids.rh, 'postulant', ' Entretien OK '), { found: true, changed: true, status: 'awaiting_mentor' });
+    assert.deepEqual(await f.manager.applySiteAction(ids.applicant, 'validate_interview', ids.rh, 'postulant', ' Entretien OK '), { found: true, changed: true, status: 'candidate' });
     assert.equal(f.d.decisions.at(-1).reason, 'Entretien OK');
     assert.equal(f.d.decisions.at(-1).from, 'postulant');
 });
@@ -1119,65 +1136,12 @@ test("rappel d'entretien : un échec d'envoi n'enregistre rien et le rappel est 
 
 const mentoraCreations = f => f.operations.filter(x => x[0] === 'create-channel' && x[1].topic?.startsWith('mentora:'));
 
-test('Interview : postulant → awaiting_mentor sans rôle ni pseudo, ticket Mentora créé une seule fois avec les bonnes permissions', async () => {
-    const f = fixture({ status: 'postulant' });
-    f.applicant.displayName = '[P] Alice';
-    f.operations.length = 0;
-    await f.run(A.Interview, ids.rh);
-    assert.equal(f.d.status, 'awaiting_mentor');
-    assert.equal(f.operations.some(x => x[0] === 'add-role' || x[0] === 'remove-role' || x[0] === 'nickname'), false);
-    assert.ok(f.d.mentorship.waitingSince);
-    const created = mentoraCreations(f);
-    assert.equal(created.length, 1);
-    const options = created[0][1];
-    assert.equal(options.topic, `mentora:${ids.guild}:${f.d.id}`);
-    assert.equal(options.parent, ids.mentoraCategory);
-    const overwrite = target => options.permissionOverwrites.find(o => o.id === target);
-    assert.deepEqual(overwrite(ids.guild).deny, [P.ViewChannel]);
-    for (const target of [ids.applicant, ids.parrain, ids.staff]) {
-        assert.deepEqual(overwrite(target).allow, [P.ViewChannel, P.SendMessages, P.ReadMessageHistory], target);
-    }
-    assert.ok(overwrite(ids.bot).allow.includes(P.ManageChannels));
-    assert.equal(f.d.mentorship.mentoraChannelId, f.channels.get(f.d.mentorship.mentoraChannelId).id);
-    assert.ok(f.d.mentorship.mentoraMessageId);
-    const welcome = f.operations.find(x => x[0] === 'send' && x[1] === f.d.mentorship.mentoraChannelId)[2];
-    assert.deepEqual(welcome.allowedMentions, { users: [ids.applicant], parse: [] });
-    assert.match(JSON.stringify(welcome), /parrain_self_assign/);
-    f.d.needsSync = true;
-    await f.manager.resume(1);
-    assert.equal(mentoraCreations(f).length, 1);
-});
-
-test('ticket Mentora : un salon portant déjà le marqueur est réutilisé, jamais dupliqué', async () => {
+test('plus de ticket Mentora : catégorie et rôle Parrain non configurés ne bloquent plus la reprise', async () => {
     const f = fixture({ status: 'awaiting_mentor' });
-    const existing = f.makeChannel(id(500)); existing.topic = `mentora:${ids.guild}:${f.d.id}`;
-    await f.manager.resume(1);
-    assert.equal(mentoraCreations(f).length, 0);
-    assert.equal(f.d.mentorship.mentoraChannelId, existing.id);
-});
-
-test('ticket Mentora : catégorie absente, le statut est conservé, RH alertés puis reprise par le scheduler', async () => {
-    const f = fixture({ status: 'postulant' });
     delete settings['bot.recrutement.category_mentora'];
-    f.d.notificationChannelId = ids.channelRh;
-    await f.run(A.Interview, ids.rh);
-    assert.equal(f.d.status, 'awaiting_mentor');
-    assert.equal(f.d.needsSync, true);
-    assert.match(f.d.lastError, /category_mentora/);
-    assert.ok(f.operations.some(x => x[0] === 'send' && x[1] === ids.channelRh && /category_mentora/.test(x[2].content)));
-    assert.equal(mentoraCreations(f).length, 0);
-    settings['bot.recrutement.category_mentora'] = ids.mentoraCategory;
-    f.manager.publishEngagement = async () => {};
-    await f.scheduler.checkRH();
-    assert.equal(mentoraCreations(f).length, 1);
-    assert.equal(f.d.lastError, undefined);
-    assert.ok(f.d.mentorship.mentoraChannelId);
-});
-
-test('ticket Mentora : rôle Parrain non configuré = erreur claire, sans salon créé', async () => {
-    const f = fixture({ status: 'awaiting_mentor' });
     delete settings['bot.recrutement.role_parrain'];
-    await assert.rejects(() => f.manager.resume(1), /role_parrain/);
+    await f.manager.resume(1);
+    assert.equal(f.d.lastError, undefined);
     assert.equal(mentoraCreations(f).length, 0);
 });
 
@@ -1248,6 +1212,47 @@ test('le scheduler écrit la prochaine échéance dans mentorship en conservant 
     assert.equal(f.d.mentorship.cleInconnue, 'conservee');
     assert.equal(f.d.mentorship.nextDeadlineType, 'ticket_inactivity');
     assert.equal(f.d.mentorship.nextDeadlineAt, new Date(f.d.lastActivityAt.getTime() + 7 * DAY_MS).toISOString());
+test('le scheduler passe un Candidat déjà Membre au statut final et retire le rôle Candidat', async () => {
+    const f = fixture({ status: 'candidate' });
+    f.applicant.roles.cache.set(ids.candidate, { id: ids.candidate });
+    f.applicant.roles.cache.set(ids.official, f.bot.roleMember);
+    f.manager.publishEngagement = async () => {};
+    await f.scheduler.checkRH();
+    assert.equal(f.d.status, 'integrated');
+    assert.equal(f.applicant.roles.cache.has(ids.candidate), false);
+    assert.equal(f.applicant.roles.cache.has(ids.official), true);
+});
+
+test('annonce du nouveau Citoyen dans #bar : une seule fois, seulement après l\'étape Candidat', async () => {
+    try {
+        const f = fixture({ status: 'candidate' });
+        settings['bot.channels.bar'] = ids.engagement;
+        f.d.candidateAt = new Date();
+        f.applicant.roles.cache.set(ids.official, f.bot.roleMember);
+        f.manager.publishEngagement = async () => {};
+        f.operations.length = 0;
+        await f.scheduler.checkRH();
+        assert.equal(f.d.status, 'integrated');
+        const sends = () => f.operations.filter(x => x[0] === 'send' && x[1] === ids.engagement && /Citoyen du 1CC/.test(x[2].content));
+        assert.equal(sends().length, 1);
+        assert.deepEqual(sends()[0][2].allowedMentions, { users: [ids.applicant], parse: [] });
+        assert.ok(f.d.mentorship.citizenAnnouncedAt);
+        f.d.needsSync = true;
+        await f.manager.resume(1);
+        assert.equal(sends().length, 1);
+        const direct = fixture({ status: 'postulant' });
+        settings['bot.channels.bar'] = ids.engagement;
+        direct.operations.length = 0;
+        await direct.manager.applySiteDecision(ids.applicant, 'accepted', ids.rh);
+        assert.equal(direct.operations.some(x => x[0] === 'send' && /Citoyen du 1CC/.test(x[2]?.content ?? '')), false);
+        const silent = fixture({ status: 'candidate' });
+        silent.d.candidateAt = new Date();
+        silent.applicant.roles.cache.set(ids.official, silent.bot.roleMember);
+        silent.manager.publishEngagement = async () => {};
+        await silent.scheduler.checkRH();
+        assert.equal(silent.d.status, 'integrated');
+        assert.equal(silent.d.mentorship?.citizenAnnouncedAt, undefined);
+    } finally { delete settings['bot.channels.bar']; }
 });
 
 test('le scheduler clôt un dossier awaiting_mentor dont le demandeur est déjà Membre', async () => {
@@ -1376,13 +1381,13 @@ test('closedTicketDue : marqueur posé, sans salon, suppression désactivée ou 
     assert.equal(closedTicketDue(closedDemande('review', closedAt), later, 30), false);
 });
 
-test('paramètre closed_ticket_retention_days : 30 par défaut, 0 ou négatif conservé (désactivé), invalide = défaut', async () => {
+test('paramètre closed_ticket_retention_days : 7 par défaut, 0 ou négatif conservé (désactivé), invalide = défaut', async () => {
     const { closedTicketRetentionDays } = await import('../dist/src/utils/RecruitmentDelays.js');
     const saved = settingsService.getInt;
     try {
         settingsService.getInt = async (key, fallback) => settings[key] ?? fallback;
         settings = {};
-        assert.equal(await closedTicketRetentionDays(), 30);
+        assert.equal(await closedTicketRetentionDays(), 7);
         settings = { 'bot.recrutement.closed_ticket_retention_days': 45 };
         assert.equal(await closedTicketRetentionDays(), 45);
         settings = { 'bot.recrutement.closed_ticket_retention_days': 0 };
@@ -1390,11 +1395,11 @@ test('paramètre closed_ticket_retention_days : 30 par défaut, 0 ou négatif co
         settings = { 'bot.recrutement.closed_ticket_retention_days': -3 };
         assert.equal(await closedTicketRetentionDays(), -3);
         settings = { 'bot.recrutement.closed_ticket_retention_days': 'abc' };
-        assert.equal(await closedTicketRetentionDays(), 30);
+        assert.equal(await closedTicketRetentionDays(), 7);
         settings = { 'bot.recrutement.closed_ticket_retention_days': Number.NaN };
-        assert.equal(await closedTicketRetentionDays(), 30);
+        assert.equal(await closedTicketRetentionDays(), 7);
         settingsService.getInt = async () => { throw new Error('indisponible'); };
-        assert.equal(await closedTicketRetentionDays(), 30);
+        assert.equal(await closedTicketRetentionDays(), 7);
     } finally { settingsService.getInt = saved; }
 });
 

@@ -11,6 +11,8 @@ export interface RecruitmentMentorship {
     ticketDeletedAt?: string;
     /** Prochaine échéance automatique (rappel, fermeture ou suppression), écrite par le scheduler RH pour le site. */
     nextDeadlineAt?: string; nextDeadlineType?: string;
+    /** Annonce du nouveau Citoyen dans #bar déjà faite (une seule fois). */
+    citizenAnnouncedAt?: string;
 }
 export type RecrutementStatus = 'waiting_rsi' | 'review' | 'postulant' | 'awaiting_mentor' | 'candidate' | 'refused' | 'expired' | 'integrated';
 export interface PostulantChannelAccess { viewChannel: boolean | null; hadOverwrite: boolean; }
