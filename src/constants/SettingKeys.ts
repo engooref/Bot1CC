@@ -2,6 +2,7 @@
 export const SettingKeys = {
     bot: {
         channels: {
+            bar: 'bot.channels.bar',
             briefing: 'bot.channels.briefing',
             dimanche: 'bot.channels.dimanche',
             enga: 'bot.channels.enga',

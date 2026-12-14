@@ -413,6 +413,27 @@ export class RecrutementManager {
         await entityManager.flush();
     }
 
+    /**
+     * Annonce l'arrivée d'un nouveau Citoyen dans #bar (`bot.channels.bar`), une seule fois par dossier. Paramètre absent : rien.
+     * Seul un dossier passé par l'étape Candidat (`candidateAt`) est annoncé. Un échec n'annule pas l'admission : il est journalisé et une reprise ultérieure du dossier retente l'annonce.
+     */
+    private async announceCitizen(demande: RecrutementDemande, entityManager: EntityManager) {
+        if (demande.mentorship?.citizenAnnouncedAt) return;
+        const channelId = await settingsService.getString(SettingKeys.bot.channels.bar);
+        if (!channelId) return;
+        try {
+            const channel = await this.getTextChannel(channelId);
+            await channel.send({
+                content: `Bienvenue parmi nous, <@${demande.applicantId}> : tu es désormais Citoyen du 1CC !`,
+                allowedMentions: { users: [demande.applicantId], parse: [] },
+            });
+            demande.mentorship = { ...demande.mentorship, citizenAnnouncedAt: new Date().toISOString() };
+            await entityManager.flush();
+        } catch (error) {
+            await this.logger.error({ err: error, demandeId: demande.id }, 'Annonce du nouveau Citoyen impossible');
+        }
+    }
+
     private async syncPostulantAccess(demande: RecrutementDemande, entityManager: EntityManager) {
         const restricted = ['waiting_rsi', 'review'].includes(demande.status);
         const channels = await this.bot.guild.channels.fetch();
@@ -587,6 +608,7 @@ export class RecrutementManager {
                 if (demande.status === 'awaiting_mentor') {
                     await this.ensureMentoraTicket(demande, entityManager);
                 }
+                if (demande.status === 'integrated' && demande.candidateAt) await this.announceCitizen(demande, entityManager);
                 if (!['waiting_rsi', 'review'].includes(demande.status) && Object.keys(demande.postulantChannelAccess ?? {}).length) {
                     await this.syncPostulantAccess(demande, entityManager);
                 }
