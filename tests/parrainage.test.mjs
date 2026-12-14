@@ -409,11 +409,11 @@ const periodNotices = f => f.operations.filter(([kind, payload]) => kind === 'rh
 const mentorDMs = f => f.operations.filter(([kind]) => kind === 'mentor-dm');
 const reviewNotices = f => f.operations.filter(([kind, payload]) => kind === 'rh' && /Bilan (déposé|mis à jour)/.test(payload.content));
 
-test('période : 30 jours par défaut, frontière exacte depuis candidateAt et aucune date inventée', () => {
-    const now = Date.now(), delay = 30 * DAY;
+test('période : 14 jours par défaut, frontière exacte depuis candidateAt et aucune date inventée', () => {
+    const now = Date.now(), delay = 14 * DAY;
     assert.equal(candidatePeriodEnded({ status: 'candidate', candidateAt: new Date(now - delay + 1) }, now), false);
     assert.equal(candidatePeriodEnded({ status: 'candidate', candidateAt: new Date(now - delay) }, now), true);
-    assert.equal(candidatePeriodEnded({ status: 'candidate', candidateAt: new Date(now - 14 * DAY) }, now), false);
+    assert.equal(candidatePeriodEnded({ status: 'candidate', candidateAt: new Date(now - 7 * DAY) }, now), false);
     assert.equal(candidatePeriodEnded({ status: 'candidate' }, now), false);
     assert.equal(candidatePeriodEnded({ status: 'postulant', candidateAt: new Date(0) }, now), false);
     assert.equal(candidatePeriodEnded({ status: 'candidate', candidateAt: new Date(0), mentorship: { closedAt: 'closed' } }, now), false);
@@ -447,9 +447,9 @@ test('paramètres de période : lus depuis les réglages, défaut si invalides',
     assert.equal(periodNotices(f).length, 1);
     assert.match(periodNotices(f)[0][1].content, /10 jours/);
     for (const bad of [0, -3, 'abc']) {
-        const g = fixture(); g.requests[0].candidateAt = new Date(Date.now() - 15 * DAY);
+        const g = fixture(); g.requests[0].candidateAt = new Date(Date.now() - 10 * DAY);
         config['bot.recrutement.candidate_period_days'] = bad; await g.manager.check();
-        assert.equal(periodNotices(g).length, 0, `valeur ${bad} : défaut de 30 jours`);
+        assert.equal(periodNotices(g).length, 0, `valeur ${bad} : défaut de 14 jours`);
     }
 });
 
@@ -500,7 +500,7 @@ test('un avis déposé avant l’échéance ne compte pas comme décision', asyn
 });
 
 test('prolongation : plus de relance tant que la nouvelle échéance n’est pas atteinte', async () => {
-    const f = fixture(); f.requests[0].candidateAt = new Date(Date.now() - 31 * DAY);
+    const f = fixture(); f.requests[0].candidateAt = new Date(Date.now() - 15 * DAY);
     await f.manager.assign(1, ids.parrain, ids.staff, 0);
     await f.manager.check();
     f.requests[0].mentorship = { ...f.requests[0].mentorship, periodExtraDays: 14 };
@@ -939,7 +939,7 @@ test('prolonger : après la nouvelle échéance, les relances reprennent', async
     f.requests[0].candidateAt = new Date(Date.now() - 50 * DAY);
     await f.manager.extendPeriod(1, 14, ids.staff);
     await f.manager.check();
-    assert.equal(periodNotices(f).length, 1); assert.match(periodNotices(f)[0][1].content, /44 jours/);
+    assert.equal(periodNotices(f).length, 1); assert.match(periodNotices(f)[0][1].content, /28 jours/);
 });
 
 test('prolonger : refusé hors RH, dossier clôturé, hors candidat ou opération en cours', async () => {

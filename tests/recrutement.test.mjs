@@ -1336,13 +1336,13 @@ test('closedTicketDue : marqueur posé, sans salon, suppression désactivée ou 
     assert.equal(closedTicketDue(closedDemande('review', closedAt), later, 30), false);
 });
 
-test('paramètre closed_ticket_retention_days : 30 par défaut, 0 ou négatif conservé (désactivé), invalide = défaut', async () => {
+test('paramètre closed_ticket_retention_days : 7 par défaut, 0 ou négatif conservé (désactivé), invalide = défaut', async () => {
     const { closedTicketRetentionDays } = await import('../dist/src/utils/RecruitmentDelays.js');
     const saved = settingsService.getInt;
     try {
         settingsService.getInt = async (key, fallback) => settings[key] ?? fallback;
         settings = {};
-        assert.equal(await closedTicketRetentionDays(), 30);
+        assert.equal(await closedTicketRetentionDays(), 7);
         settings = { 'bot.recrutement.closed_ticket_retention_days': 45 };
         assert.equal(await closedTicketRetentionDays(), 45);
         settings = { 'bot.recrutement.closed_ticket_retention_days': 0 };
@@ -1350,11 +1350,11 @@ test('paramètre closed_ticket_retention_days : 30 par défaut, 0 ou négatif co
         settings = { 'bot.recrutement.closed_ticket_retention_days': -3 };
         assert.equal(await closedTicketRetentionDays(), -3);
         settings = { 'bot.recrutement.closed_ticket_retention_days': 'abc' };
-        assert.equal(await closedTicketRetentionDays(), 30);
+        assert.equal(await closedTicketRetentionDays(), 7);
         settings = { 'bot.recrutement.closed_ticket_retention_days': Number.NaN };
-        assert.equal(await closedTicketRetentionDays(), 30);
+        assert.equal(await closedTicketRetentionDays(), 7);
         settingsService.getInt = async () => { throw new Error('indisponible'); };
-        assert.equal(await closedTicketRetentionDays(), 30);
+        assert.equal(await closedTicketRetentionDays(), 7);
     } finally { settingsService.getInt = saved; }
 });
 
