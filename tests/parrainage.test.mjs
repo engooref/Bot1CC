@@ -378,7 +378,7 @@ test('rôle officiel présent avant le contrôle : pas de nouvelle attribution',
     assert.equal(f.assignments.length, 0);
 });
 
-test('avis favorable : formulaire puis sauvegarde sans récupération Gateway globale', async () => {
+test('retour libre du mentor : formulaire puis sauvegarde sans récupération Gateway globale', async () => {
     const f = fixture();
     const fetchMember = f.bot.guild.members.fetch;
     f.bot.guild.members.fetch = async query => {
@@ -389,7 +389,7 @@ test('avis favorable : formulaire puis sauvegarde sans récupération Gateway gl
     const a = f.assignments[0];
     const i = f.interaction(ids.parrain, 'review');
     i.deferred = false; i.message = { id: 'review-panel' };
-    i.isButton = () => false; i.isStringSelectMenu = () => true; i.values = ['favorable'];
+    i.isButton = () => true;
     i.showModal = async modal => { i.modal = modal; };
     await f.manager.handler(i, { guildId: ids.guild, actorId: ids.parrain, attributionId: a.id });
     assert.equal(i.modal.data.custom_id, 'parrain_save_review');
@@ -398,9 +398,9 @@ test('avis favorable : formulaire puis sauvegarde sans récupération Gateway gl
     submit.isButton = () => false; submit.isModalSubmit = () => true;
     submit.fields = { getTextInputValue: () => 'Bonne intégration au corps' };
     await f.manager.handler(submit, context.data);
-    assert.equal(a.details.reviews.at(-1).avis, 'favorable');
+    assert.equal(a.details.reviews.at(-1).avis, 'retour');
     assert.equal(a.details.reviews.at(-1).comment, 'Bonne intégration au corps');
-    assert.match(submit.replies.at(-1).content, /Favorable/);
+    assert.match(submit.replies.at(-1).content, /Retour du mentor/);
     await f.manager.listing(f.interaction(ids.staff), 'choose', { demandeId: 1, expectedId: a.id });
 });
 
@@ -542,12 +542,14 @@ test('mentorship conserve ses clés de période après assign() et finish()', as
     for (const [key, value] of Object.entries(extra)) assert.equal(f.requests[0].mentorship[key], value, key);
 });
 
-test('le mentor ne se voit proposer que favorable et défavorable', async () => {
+test('le mentor n’a plus de choix favorable / défavorable : un seul bouton « Transmettre mon retour »', async () => {
     const f = fixture(); await f.manager.assign(1, ids.parrain, ids.staff, 0);
     const i = f.interaction(ids.parrain, 'candidate');
     await f.manager.handler(i, { guildId: ids.guild, actorId: ids.parrain, attributionId: f.assignments[0].id, userId: ids.parrain });
-    const select = i.replies.at(-1).components.flatMap(row => row.components).find(c => c.data.custom_id === 'parrain_review');
-    assert.deepEqual(select.options.map(o => o.data.value), ['favorable', 'defavorable']);
+    const components = i.replies.at(-1).components.flatMap(row => row.components);
+    const review = components.find(c => c.data.custom_id === 'parrain_review');
+    assert.equal(review.data.label, 'Transmettre mon retour');
+    assert.equal(review.options, undefined);
 });
 
 test('aucun rappel de période pour un citoyen ou un dossier clôturé', async () => {
@@ -1092,7 +1094,7 @@ test('valider : appel du site avec le jeton, décision enregistrée avec l’avi
 test('valider sans bilan du mentor : le motif le dit', async () => {
     const f = await endedFixture();
     await withSite(siteReply(200), async () => { await f.manager.validateCandidate(1, ids.staff); });
-    assert.match(f.requests[0].decisions[0].reason, /aucun bilan déposé/);
+    assert.match(f.requests[0].decisions[0].reason, /aucun retour déposé/);
 });
 
 test('valider : échecs du site (403, 404, 409, 500, injoignable) = message clair et rien d’enregistré', async () => {
