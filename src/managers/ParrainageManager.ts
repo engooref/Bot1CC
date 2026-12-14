@@ -195,7 +195,7 @@ export class ParrainageManager {
         const waiting = d.status === 'awaiting_mentor';
         const intro = !accepted ? '' : waiting
             ? 'Entretien validé : choisissez un parrain pour ouvrir la période de candidat.\n'
-            : 'Entretien validé : le candidat est accepté.\n';
+            : 'Entretien validé : le candidat est Candidat. Choisissez son mentor.\n';
         await this.display(i, `${intro}**Parrainage de <@${d.applicantId}>**\n${await this.summary(d)}`, [
             button('choose', a ? 'Changer le parrain' : 'Choisir un parrain', closed),
             ...(a ? [button('remove', 'Retirer le parrain', closed || waiting)] : [button('later', 'Attribuer plus tard', closed)]),
