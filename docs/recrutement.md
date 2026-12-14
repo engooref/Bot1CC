@@ -11,6 +11,7 @@ Toutes les clés utilisées par `settingsService` sont centralisées dans `src/c
 | `SettingKeys.bot.recrutement.categoryAdmission` | `bot.recrutement.category_admission` | ID de la catégorie des tickets privés |
 | `SettingKeys.bot.recrutement.categoryMentora` | `bot.recrutement.category_mentora` | Obsolète : plus aucun ticket Mentora n'est créé (les tickets existants des anciens dossiers restent gérés) |
 | `SettingKeys.bot.channels.rh` | `bot.channels.rh` | ID du salon privé RH contenant le fil Candidatures |
+| `SettingKeys.bot.channels.bar` | `bot.channels.bar` | ID du salon #bar où le bot annonce l'arrivée d'un nouveau Citoyen (une seule fois par dossier, à la finalisation de l'admission). Paramètre vide : pas d'annonce |
 | `SettingKeys.bot.recrutement.roleCandidat` | `bot.recrutement.role_candidat` | ID du rôle attribué après validation de l’entretien |
 | `SettingKeys.bot.channels.enga` | `bot.channels.enga` | ID du salon de l’affiche Engagez-vous |
 

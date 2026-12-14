@@ -1169,6 +1169,38 @@ test('le scheduler passe un Candidat déjà Membre au statut final et retire le 
     assert.equal(f.applicant.roles.cache.has(ids.official), true);
 });
 
+test('annonce du nouveau Citoyen dans #bar : une seule fois, seulement après l\'étape Candidat', async () => {
+    try {
+        const f = fixture({ status: 'candidate' });
+        settings['bot.channels.bar'] = ids.engagement;
+        f.d.candidateAt = new Date();
+        f.applicant.roles.cache.set(ids.official, f.bot.roleMember);
+        f.manager.publishEngagement = async () => {};
+        f.operations.length = 0;
+        await f.scheduler.checkRH();
+        assert.equal(f.d.status, 'integrated');
+        const sends = () => f.operations.filter(x => x[0] === 'send' && x[1] === ids.engagement && /Citoyen du 1CC/.test(x[2].content));
+        assert.equal(sends().length, 1);
+        assert.deepEqual(sends()[0][2].allowedMentions, { users: [ids.applicant], parse: [] });
+        assert.ok(f.d.mentorship.citizenAnnouncedAt);
+        f.d.needsSync = true;
+        await f.manager.resume(1);
+        assert.equal(sends().length, 1);
+        const direct = fixture({ status: 'postulant' });
+        settings['bot.channels.bar'] = ids.engagement;
+        direct.operations.length = 0;
+        await direct.manager.applySiteDecision(ids.applicant, 'accepted', ids.rh);
+        assert.equal(direct.operations.some(x => x[0] === 'send' && /Citoyen du 1CC/.test(x[2]?.content ?? '')), false);
+        const silent = fixture({ status: 'candidate' });
+        silent.d.candidateAt = new Date();
+        silent.applicant.roles.cache.set(ids.official, silent.bot.roleMember);
+        silent.manager.publishEngagement = async () => {};
+        await silent.scheduler.checkRH();
+        assert.equal(silent.d.status, 'integrated');
+        assert.equal(silent.d.mentorship?.citizenAnnouncedAt, undefined);
+    } finally { delete settings['bot.channels.bar']; }
+});
+
 test('le scheduler clôt un dossier awaiting_mentor dont le demandeur est déjà Membre', async () => {
     const f = fixture({ status: 'awaiting_mentor' });
     f.d.mentorship = { mentoraChannelId: id(600), mentoraMessageId: id(601) };
