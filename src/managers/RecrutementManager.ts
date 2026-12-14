@@ -363,56 +363,6 @@ export class RecrutementManager {
         }
     }
 
-    /** Ticket Mentora d'un dossier en attente de mentor : idempotent grâce au marqueur placé dans le sujet du salon. */
-    private async ensureMentoraTicket(demande: RecrutementDemande, entityManager: EntityManager) {
-        if (demande.mentorship?.mentoraChannelId && demande.mentorship.mentoraMessageId) return;
-        const staffRoleId = await this.getStaffRoleId();
-        const parrainRoleId = await settingsService.getString(SettingKeys.bot.recrutement.roleParrain);
-        if (!/^\d{17,20}$/.test(parrainRoleId ?? '') || parrainRoleId === this.bot.guild.id || !await this.bot.guild.roles.fetch(parrainRoleId)) {
-            throw new Error(`Le paramètre ${SettingKeys.bot.recrutement.roleParrain} doit désigner le rôle Parrain.`);
-        }
-        const me = await this.bot.guild.members.fetchMe();
-        if (!me.permissions.has([P.ManageRoles, P.ManageNicknames, P.ManageChannels])) {
-            throw new Error('Le bot doit pouvoir gérer les rôles, pseudos et salons.');
-        }
-        let ticket = demande.mentorship?.mentoraChannelId ? await this.bot.guild.channels.fetch(demande.mentorship.mentoraChannelId).catch(() => null) : null;
-        if (ticket && ticket.type !== ChannelType.GuildText) ticket = null;
-        if (!ticket) {
-            const categoryId = await settingsService.getString(SettingKeys.bot.recrutement.categoryMentora);
-            const category = categoryId ? await this.bot.guild.channels.fetch(categoryId) : null;
-            if (!category || category.type !== ChannelType.GuildCategory || !category.permissionsFor(me)?.has(P.ManageChannels)) {
-                throw new Error(`${SettingKeys.bot.recrutement.categoryMentora} doit désigner une catégorie gérable.`);
-            }
-            const marker = `mentora:${demande.guildId}:${demande.id}`;
-            const channels = await this.bot.guild.channels.fetch();
-            ticket = (channels.find(c => c?.type === ChannelType.GuildText && c.topic === marker) as TextChannel | undefined) ?? null;
-            if (!ticket) {
-                const member = await this.bot.guild.members.fetch(demande.applicantId);
-                ticket = await this.bot.guild.channels.create({
-                    name: `mentora-${member.user.username}`.slice(0, 100), type: ChannelType.GuildText,
-                    parent: category.id, topic: marker,
-                    permissionOverwrites: [
-                        { id: this.bot.guild.id, deny: [P.ViewChannel] },
-                        { id: demande.applicantId, allow: TICKET_PERMISSIONS },
-                        { id: parrainRoleId, allow: TICKET_PERMISSIONS },
-                        { id: staffRoleId, allow: TICKET_PERMISSIONS },
-                        { id: me.id, allow: [...TICKET_PERMISSIONS, P.ManageChannels, P.ManageMessages, P.EmbedLinks] },
-                    ],
-                });
-            }
-        }
-        demande.mentorship = { ...demande.mentorship, mentoraChannelId: ticket.id };
-        await entityManager.flush();
-        const channel = await this.getTextChannel(ticket.id);
-        const welcome = await ParrainageView.mentora(this.bot, demande).send(channel, {
-            content: `<@${demande.applicantId}>`,
-            embeds: [mentoraEmbed(demande)],
-            allowedMentions: { users: [demande.applicantId], parse: [] },
-        });
-        demande.mentorship = { ...demande.mentorship, mentoraMessageId: welcome.id };
-        await entityManager.flush();
-    }
-
     /**
      * Annonce l'arrivée d'un nouveau Citoyen dans #bar (`bot.channels.bar`), une seule fois par dossier. Paramètre absent : rien.
      * Seul un dossier passé par l'étape Candidat (`candidateAt`) est annoncé. Un échec n'annule pas l'admission : il est journalisé et une reprise ultérieure du dossier retente l'annonce.
@@ -603,10 +553,6 @@ export class RecrutementManager {
                     }
                     demande.needsSync = true;
                     await entityManager.flush();
-                }
-                // Après l'enregistrement du statut : une erreur de configuration ne bloque pas la transition (reprise par le scheduler).
-                if (demande.status === 'awaiting_mentor') {
-                    await this.ensureMentoraTicket(demande, entityManager);
                 }
                 if (demande.status === 'integrated' && demande.candidateAt) await this.announceCitizen(demande, entityManager);
                 // Plus aucun ticket Mentora n'est créé (plan RH) : seuls les tickets existants des anciens dossiers sont gérés.
