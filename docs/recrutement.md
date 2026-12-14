@@ -9,7 +9,7 @@ Toutes les clés utilisées par `settingsService` sont centralisées dans `src/c
 | `SettingKeys.bot.roles.postulant` | `bot.roles.postulant` | ID du rôle attribué par la réponse « Je postule » de l’onboarding |
 | `SettingKeys.site.roles.rh` | `site.roles.rh` | ID du rôle RH sous forme de chaîne |
 | `SettingKeys.bot.recrutement.categoryAdmission` | `bot.recrutement.category_admission` | ID de la catégorie des tickets privés |
-| `SettingKeys.bot.recrutement.categoryMentora` | `bot.recrutement.category_mentora` | ID de la catégorie des tickets Mentora (un salon par dossier en attente de mentor) |
+| `SettingKeys.bot.recrutement.categoryMentora` | `bot.recrutement.category_mentora` | Obsolète : plus aucun ticket Mentora n'est créé (les tickets existants des anciens dossiers restent gérés) |
 | `SettingKeys.bot.channels.rh` | `bot.channels.rh` | ID du salon privé RH contenant le fil Candidatures |
 | `SettingKeys.bot.recrutement.roleCandidat` | `bot.recrutement.role_candidat` | ID du rôle attribué après validation de l’entretien |
 | `SettingKeys.bot.channels.enga` | `bot.channels.enga` | ID du salon de l’affiche Engagez-vous |
@@ -36,7 +36,7 @@ Le salon RH doit être privé pour `@everyone`. Placer le rôle du bot au-dessus
 
 **Compte du site et profil RH** : le compte du site (`user`) est créé au passage `candidate`, une fois rôles et pseudo posés (`insertAndGetUser` sur le membre rechargé ; son nom est le pseudo Discord du moment, donc `[C-1CC] Nom`, mis à jour aux synchronisations suivantes). L’opération est rejouable par la reprise automatique. Aucun compte ni profil RH (`rhmember`) n’est créé aux étapes `review` et `postulant`, et le bot ne crée plus de profil RH `Candidatures` : le profil RH est créé à l’acceptation, par le site. Les anciens profils `Candidatures` existent encore et ne sont ni migrés ni supprimés.
 
-Le ticket Mentora est créé après l’enregistrement du statut : si la catégorie ou le rôle Parrain est absent ou invalide, la transition n’est pas bloquée ; les RH sont alertés (fil de la fiche) et le scheduler retente. Tant que `awaiting_mentor`, les RH reçoivent un rappel unique après `bot.recrutement.mentor_wait_days` jours. Le ticket Mentora n’est jamais supprimé par le bot.
+Aucun ticket Mentora n’est plus créé par le bot ; le rappel d’attente de mentor (`bot.recrutement.mentor_wait_days`) s’applique aux candidats sans mentor et aux anciens dossiers `awaiting_mentor`. Le bot ne supprime jamais un ticket Mentora existant.
 
 Le refus est disponible dès l’ouverture et jusqu’à validation de l’entretien ; il n’est plus possible depuis `awaiting_mentor` (le rejet depuis le site reste possible). Il demande une confirmation et propose un motif facultatif. Le comportement existant retire les rôles attribuables et le préfixe de recrutement ; le ticket est conservé.
 

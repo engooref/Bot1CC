@@ -1115,64 +1115,12 @@ test("rappel d'entretien : un échec d'envoi n'enregistre rien et le rappel est 
 
 const mentoraCreations = f => f.operations.filter(x => x[0] === 'create-channel' && x[1].topic?.startsWith('mentora:'));
 
-test('ancien circuit : dossier awaiting_mentor, ticket Mentora créé une seule fois avec les bonnes permissions', async () => {
-    const f = fixture({ status: 'awaiting_mentor' });
-    f.applicant.displayName = '[P] Alice';
-    f.operations.length = 0;
-    await f.manager.resume(1);
-    assert.equal(f.d.status, 'awaiting_mentor');
-    assert.equal(f.operations.some(x => x[0] === 'add-role' || x[0] === 'remove-role' || x[0] === 'nickname'), false);
-    const created = mentoraCreations(f);
-    assert.equal(created.length, 1);
-    const options = created[0][1];
-    assert.equal(options.topic, `mentora:${ids.guild}:${f.d.id}`);
-    assert.equal(options.parent, ids.mentoraCategory);
-    const overwrite = target => options.permissionOverwrites.find(o => o.id === target);
-    assert.deepEqual(overwrite(ids.guild).deny, [P.ViewChannel]);
-    for (const target of [ids.applicant, ids.parrain, ids.staff]) {
-        assert.deepEqual(overwrite(target).allow, [P.ViewChannel, P.SendMessages, P.ReadMessageHistory], target);
-    }
-    assert.ok(overwrite(ids.bot).allow.includes(P.ManageChannels));
-    assert.equal(f.d.mentorship.mentoraChannelId, f.channels.get(f.d.mentorship.mentoraChannelId).id);
-    assert.ok(f.d.mentorship.mentoraMessageId);
-    const welcome = f.operations.find(x => x[0] === 'send' && x[1] === f.d.mentorship.mentoraChannelId)[2];
-    assert.deepEqual(welcome.allowedMentions, { users: [ids.applicant], parse: [] });
-    assert.match(JSON.stringify(welcome), /parrain_self_assign/);
-    f.d.needsSync = true;
-    await f.manager.resume(1);
-    assert.equal(mentoraCreations(f).length, 1);
-});
-
-test('ticket Mentora : un salon portant déjà le marqueur est réutilisé, jamais dupliqué', async () => {
-    const f = fixture({ status: 'awaiting_mentor' });
-    const existing = f.makeChannel(id(500)); existing.topic = `mentora:${ids.guild}:${f.d.id}`;
-    await f.manager.resume(1);
-    assert.equal(mentoraCreations(f).length, 0);
-    assert.equal(f.d.mentorship.mentoraChannelId, existing.id);
-});
-
-test('ticket Mentora : catégorie absente, le statut est conservé, RH alertés puis reprise par le scheduler', async () => {
+test('plus de ticket Mentora : catégorie et rôle Parrain non configurés ne bloquent plus la reprise', async () => {
     const f = fixture({ status: 'awaiting_mentor' });
     delete settings['bot.recrutement.category_mentora'];
-    f.d.notificationChannelId = ids.channelRh;
-    await assert.rejects(() => f.manager.resume(1), /category_mentora/);
-    assert.equal(f.d.status, 'awaiting_mentor');
-    assert.equal(f.d.needsSync, true);
-    assert.match(f.d.lastError, /category_mentora/);
-    assert.ok(f.operations.some(x => x[0] === 'send' && x[1] === ids.channelRh && /category_mentora/.test(x[2].content)));
-    assert.equal(mentoraCreations(f).length, 0);
-    settings['bot.recrutement.category_mentora'] = ids.mentoraCategory;
-    f.manager.publishEngagement = async () => {};
-    await f.scheduler.checkRH();
-    assert.equal(mentoraCreations(f).length, 1);
-    assert.equal(f.d.lastError, undefined);
-    assert.ok(f.d.mentorship.mentoraChannelId);
-});
-
-test('ticket Mentora : rôle Parrain non configuré = erreur claire, sans salon créé', async () => {
-    const f = fixture({ status: 'awaiting_mentor' });
     delete settings['bot.recrutement.role_parrain'];
-    await assert.rejects(() => f.manager.resume(1), /role_parrain/);
+    await f.manager.resume(1);
+    assert.equal(f.d.lastError, undefined);
     assert.equal(mentoraCreations(f).length, 0);
 });
 
