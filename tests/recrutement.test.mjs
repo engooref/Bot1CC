@@ -913,7 +913,7 @@ test('décision du site : statut cible selon la décision et l\'étape', () => {
         assert.equal(siteDecisionTarget('accepted', status), 'integrated', status);
         assert.equal(siteDecisionTarget('rejected', status), 'refused', status);
     }
-    assert.equal(siteDecisionTarget('accepted', 'candidate'), null);
+    assert.equal(siteDecisionTarget('accepted', 'candidate'), 'integrated');
     assert.equal(siteDecisionTarget('rejected', 'candidate'), 'refused');
     for (const status of ['refused', 'expired', 'integrated']) {
         assert.equal(siteDecisionTarget('accepted', status), null, status);
@@ -939,9 +939,14 @@ test('décision du site : acceptation d\'une demande Postulant = intégrée, san
     assert.equal(f.operations.some(x => x[0] === 'remove-role'), false);
 });
 
-test('décision du site : acceptation d\'un Candidat laissée au suivi de parrainage, rejet = parrainage clôturé puis refus', async () => {
+test('décision du site : acceptation d\'un Candidat = parrainage clôturé, statut final intégré, rôle Candidat retiré ; rejet = parrainage clôturé puis refus', async () => {
     const accepted = fixture({ status: 'candidate' });
-    assert.deepEqual(await accepted.manager.applySiteDecision(ids.applicant, 'accepted', ids.rh), { found: true, changed: false, status: 'candidate' });
+    accepted.applicant.roles.cache.set(ids.candidate, { id: ids.candidate });
+    const closedOnAccept = [];
+    accepted.bot.parrainageManager = { async closeForRequest(...args) { closedOnAccept.push(args); } };
+    assert.deepEqual(await accepted.manager.applySiteDecision(ids.applicant, 'accepted', ids.rh), { found: true, changed: true, status: 'integrated' });
+    assert.deepEqual(closedOnAccept, [[1, ids.rh, 'Admission finalisée depuis le site']]);
+    assert.equal(accepted.applicant.roles.cache.has(ids.candidate), false);
     const rejected = fixture({ status: 'candidate' });
     const closed = [];
     rejected.bot.parrainageManager = { async closeForRequest(...args) { closed.push(args); } };
@@ -1208,6 +1213,17 @@ test('décision du site depuis awaiting_mentor : acceptée = intégrée, rejeté
     assert.deepEqual(await accepted.manager.applySiteDecision(ids.applicant, 'accepted', ids.rh), { found: true, changed: true, status: 'integrated' });
     const rejected = fixture({ status: 'awaiting_mentor' });
     assert.deepEqual(await rejected.manager.applySiteDecision(ids.applicant, 'rejected', ids.rh), { found: true, changed: true, status: 'refused' });
+});
+
+test('le scheduler passe un Candidat déjà Membre au statut final et retire le rôle Candidat', async () => {
+    const f = fixture({ status: 'candidate' });
+    f.applicant.roles.cache.set(ids.candidate, { id: ids.candidate });
+    f.applicant.roles.cache.set(ids.official, f.bot.roleMember);
+    f.manager.publishEngagement = async () => {};
+    await f.scheduler.checkRH();
+    assert.equal(f.d.status, 'integrated');
+    assert.equal(f.applicant.roles.cache.has(ids.candidate), false);
+    assert.equal(f.applicant.roles.cache.has(ids.official), true);
 });
 
 test('le scheduler clôt un dossier awaiting_mentor dont le demandeur est déjà Membre', async () => {
