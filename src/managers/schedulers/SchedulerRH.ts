@@ -5,8 +5,9 @@ import { RecrutementDemande } from '../../entities/recrutement/RecrutementDemand
 import { getManagerLogger } from '../../logger.js';
 import { expireArrivalPrefix } from '../../utils/ArrivalPrefix.js';
 import { SafeMethod } from '../../exception/Safe.js';
-import { DEFAULT_TICKET_INACTIVITY_DAYS, arrivalDelayMs, closedTicketRetentionDays, daysToMs, formatDays, ticketInactivityDays } from '../../utils/RecruitmentDelays.js';
-import { MAX_TICKET_DELETIONS_PER_RUN, closedTicketDue } from '../../utils/ClosedTicket.js';
+import { DEFAULT_TICKET_INACTIVITY_DAYS, arrivalDelayMs, candidatePeriodDays, closedTicketRetentionDays, daysToMs, formatDays, mentorReminderDays, mentorWaitDays, ticketInactivityDays } from '../../utils/RecruitmentDelays.js';
+import { MAX_TICKET_DELETIONS_PER_RUN, closedAtOf, closedTicketDue, ticketDeleted } from '../../utils/ClosedTicket.js';
+import { candidatePeriodEnd } from '../ParrainageManager.js';
 import { notifyRH, staffLink } from '../../utils/NotifyRH.js';
 import { SettingKeys } from '../../constants/SettingKeys.js';
 import { settingsService } from '../../services/SettingsService.js';
@@ -37,6 +38,53 @@ export function interviewReminderDue(demande: Pick<RecrutementDemande, 'status' 
     if (since === undefined) return false;
     const last = demande.mentorship?.interviewRemindedAt ? Date.parse(demande.mentorship.interviewRemindedAt) : NaN;
     return now >= (Number.isNaN(last) ? since : last) + days * DAY;
+}
+
+export type DeadlineType = 'ticket_inactivity' | 'interview_reminder' | 'mentor_wait_reminder' | 'candidate_period_end' | 'candidate_period_reminder' | 'ticket_deletion';
+export interface DeadlineDelays { inactivityDays: number; interviewDays: number; mentorWaitDays: number; periodDays: number; mentorReminderDays: number; retentionDays: number }
+
+function validTime(iso: unknown): number | undefined {
+    const time = typeof iso === 'string' ? Date.parse(iso) : NaN;
+    return Number.isNaN(time) ? undefined : time;
+}
+
+/**
+ * Prochaine échéance automatique d'un dossier (rappel, fermeture ou suppression), ou null s'il n'y en a pas.
+ * Lue par le site (champs `nextDeadlineAt` / `nextDeadlineType` du JSON `mentorship`) pour afficher les jours restants.
+ * Pour un rappel déjà envoyé, c'est la date du rappel suivant ; une échéance dépassée reste affichée tant qu'elle n'est pas traitée.
+ */
+export function nextDeadline(d: Pick<RecrutementDemande, 'status' | 'pendingStatus' | 'decisions' | 'mentorship' | 'lastActivityAt' | 'candidateAt' | 'channelId'>, delays: DeadlineDelays): { at: Date; type: DeadlineType } | null {
+    const at = (ms: number | undefined, type: DeadlineType) => ms === undefined || Number.isNaN(ms) ? null : { at: new Date(ms), type };
+    if (d.pendingStatus && d.pendingStatus !== 'review') return null;
+    switch (d.status) {
+        case 'waiting_rsi': case 'review':
+            return at(d.lastActivityAt.getTime() + daysToMs(delays.inactivityDays), 'ticket_inactivity');
+        case 'postulant': {
+            const base = validTime(d.mentorship?.interviewRemindedAt) ?? postulantSince(d);
+            return at(base === undefined ? undefined : base + delays.interviewDays * DAY, 'interview_reminder');
+        }
+        case 'awaiting_mentor': {
+            if (d.mentorship?.remindedAt) return null;
+            const since = validTime(d.mentorship?.waitingSince);
+            return at(since === undefined ? undefined : since + daysToMs(delays.mentorWaitDays), 'mentor_wait_reminder');
+        }
+        case 'candidate': {
+            if (d.mentorship?.closedAt) return closedTicketDeadline(d, delays);
+            const end = candidatePeriodEnd(d, delays.periodDays);
+            if (!end) return null;
+            const last = validTime(d.mentorship?.periodRemindedAt);
+            if (last !== undefined && last >= end.getTime()) return at(last + daysToMs(delays.mentorReminderDays), 'candidate_period_reminder');
+            return at(end.getTime(), 'candidate_period_end');
+        }
+        default:
+            return closedTicketDeadline(d, delays);
+    }
+}
+
+function closedTicketDeadline(d: Pick<RecrutementDemande, 'status' | 'decisions' | 'mentorship' | 'channelId'>, delays: DeadlineDelays): { at: Date; type: DeadlineType } | null {
+    if (delays.retentionDays <= 0 || !d.channelId || ticketDeleted(d)) return null;
+    const closedAt = closedAtOf(d);
+    return closedAt === null ? null : { at: new Date(closedAt + daysToMs(delays.retentionDays)), type: 'ticket_deletion' };
 }
 
 export class SchedulerRH {
@@ -78,6 +126,10 @@ export class SchedulerRH {
             try { await this.bot.parrainageManager?.check(); }
             catch (err) { await this.logger.error({ err }, 'Suivi des parrainages impossible'); }
             const reminderDays = await this.interviewReminderDays();
+            const delays: DeadlineDelays = {
+                inactivityDays, interviewDays: reminderDays, mentorWaitDays: await mentorWaitDays(), periodDays: await candidatePeriodDays(),
+                mentorReminderDays: await mentorReminderDays(), retentionDays: await closedTicketRetentionDays(),
+            };
             const requests = await this.bot.db.getEm().find(RecrutementDemande, { guildId: this.bot.guild.id });
             for (const demande of requests) {
                 try {
@@ -101,6 +153,7 @@ export class SchedulerRH {
                         }
                         await this.removeExpiredArrivalPrefix(current, arrivalMs);
                         await this.remindInterview(current, reminderDays);
+                        await this.recordNextDeadline(current, delays);
                         await em.flush();
                         return current.needsSync || !!current.pendingStatus;
                     });
@@ -130,6 +183,16 @@ export class SchedulerRH {
                 await this.logger.error({ err, demandeId: demande.id }, 'Suppression du ticket clos impossible');
             }
         }
+    }
+
+    /** Écrit la prochaine échéance dans le JSON `mentorship` (clés conservées), seulement si elle a changé. */
+    private async recordNextDeadline(demande: RecrutementDemande, delays: DeadlineDelays) {
+        const next = nextDeadline(demande, delays);
+        const at = next?.at.toISOString();
+        const type = next?.type;
+        if (demande.mentorship?.nextDeadlineAt === at && demande.mentorship?.nextDeadlineType === type) return;
+        if (!demande.mentorship && !next) return;
+        demande.mentorship = { ...demande.mentorship, nextDeadlineAt: at, nextDeadlineType: type };
     }
 
     private async interviewReminderDays(): Promise<number> {

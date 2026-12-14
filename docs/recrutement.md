@@ -143,3 +143,16 @@ Sur un serveur de test, vérifier l’attribution `[A]`, la réponse d’onboard
 ## Parrainage après l’entretien
 
 La validation de l’entretien ouvre désormais un panneau d’attribution immédiate ou différée. La fiche RH permet de gérer le parrainage et les volontaires ; `/parrain` ouvre leur espace personnel. Voir [Parrainage Discord](parrainage.md) pour les paramètres et les règles de suivi. L’XP et la décision d’officialisation restent indépendantes.
+
+## Prochaine échéance (pour le site)
+
+À chaque passage du scheduler RH (toutes les 5 minutes), le bot écrit dans le JSON `mentorship` de chaque dossier la prochaine échéance automatique : `nextDeadlineAt` (date ISO) et `nextDeadlineType`. Le site affiche les jours restants sans recalculer les règles ; aucune migration (clés du JSON existant, les autres clés sont conservées). Une échéance dépassée reste affichée tant qu'elle n'est pas traitée ; les clés sont retirées quand il n'y a plus d'échéance.
+
+| `nextDeadlineType` | Étape | Date |
+| --- | --- | --- |
+| `ticket_inactivity` | `waiting_rsi`, `review` | dernière activité + `ticket_inactivity_days` (fermeture du ticket) |
+| `interview_reminder` | `postulant` | entrée en Postulant (ou dernier rappel) + `interview_reminder_days` |
+| `mentor_wait_reminder` | `awaiting_mentor` (ancien circuit) | début de l'attente + `mentor_wait_days`, tant que non rappelé |
+| `candidate_period_end` | `candidate` | début + `candidate_period_days` + prolongations |
+| `candidate_period_reminder` | `candidate`, période échue | dernière relance + `mentor_reminder_days` |
+| `ticket_deletion` | dossier clos | clôture + `closed_ticket_retention_days` (rien si 0 ou négatif, ou ticket déjà supprimé) |
