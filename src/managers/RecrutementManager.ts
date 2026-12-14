@@ -32,7 +32,8 @@ export function recruitmentTarget(action: string, status: RecrutementStatus): Re
         return 'postulant';
     }
     if (action === RecruitmentActions.Interview && status === 'postulant') {
-        return 'awaiting_mentor';
+        // Plan RH : l'entretien validé donne tout de suite [C-1CC] et le rôle Candidat ; le mentor est choisi ensuite par les RH.
+        return 'candidate';
     }
     if (action === RecruitmentActions.ConfirmRefuse && (status === 'waiting_rsi' || status === 'review' || status === 'postulant')) {
         return 'refused';
@@ -65,7 +66,7 @@ export const RECRUITMENT_STATUSES: readonly RecrutementStatus[] = ['waiting_rsi'
  */
 export function siteActionTarget(action: SiteAction, status: RecrutementStatus): RecrutementStatus | null {
     if (action === 'validate_rsi') return status === 'waiting_rsi' || status === 'review' ? 'postulant' : null;
-    if (action === 'validate_interview') return status === 'postulant' ? 'awaiting_mentor' : null;
+    if (action === 'validate_interview') return status === 'postulant' ? 'candidate' : null;
     if (action === 'refuse') {
         return status === 'waiting_rsi' || status === 'review' || status === 'postulant' || status === 'awaiting_mentor' || status === 'candidate'
             ? 'refused' : null;
@@ -662,7 +663,7 @@ export class RecrutementManager {
             review: 'Votre dépôt de candidature RSI a bien été déclaré. Merci de patienter : les RH vont vérifier votre candidature et poursuivre le processus avec vous.',
             postulant: `Les RH ont validé votre candidature RSI. La prochaine étape est un entretien vocal avec les RH : convenez d’un rendez-vous dans ce ticket. Les salons autorisés au rôle Postulant sont désormais accessibles. Le délai d’expiration de ${delai} ne s’applique plus.`,
             awaiting_mentor: `Les RH ont validé votre entretien. Un ticket Mentora est ouvert${demande.mentorship?.mentoraChannelId ? ` : <#${demande.mentorship.mentoraChannelId}>` : ''}. Vous restez Postulant [P] jusqu’à l’engagement d’un mentor.`,
-            candidate: 'Votre mentor est engagé : vous êtes désormais Candidat. Votre préfixe est [C-1CC] et votre rôle Candidat vous a été attribué.',
+            candidate: 'Votre entretien est validé : vous êtes désormais Candidat. Votre préfixe est [C-1CC] et votre rôle Candidat vous a été attribué. Les RH vous attribuent un mentor.',
             refused: 'Les RH ont refusé votre candidature. Votre parcours de recrutement est terminé.',
             expired: `Votre ticket a été fermé après ${delai} sans activité. Votre rôle Postulant a été retiré.`,
         };
@@ -707,7 +708,7 @@ export class RecrutementManager {
             details.push(`Votre entretien est validé. Un ticket Mentora est ouvert${demande.mentorship?.mentoraChannelId ? ` : <#${demande.mentorship.mentoraChannelId}>` : ''}. Vous restez Postulant [P] jusqu’à l’engagement d’un mentor.`);
         }
         if (demande.status === 'candidate') {
-            details.push('Votre passage Candidat est validé. Les RH organisent votre parrainage pour découvrir l’ensemble du 1CC.');
+            details.push('Votre entretien est validé : vous êtes Candidat. Les RH vous attribuent un mentor pour découvrir l’ensemble du 1CC.');
         }
         const closedNotice = closedTicketNotice(demande, await closedTicketRetentionDays());
         if (closedNotice) details.push(closedNotice);
