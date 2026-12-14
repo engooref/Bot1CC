@@ -1,7 +1,8 @@
 import { Entity, PrimaryKey, Property, ManyToOne, type Rel } from '@mikro-orm/core';
 import { RecrutementDemande } from './RecrutementDemande.js';
 
-export type ParrainAvis = 'favorable' | 'prolonger' | 'defavorable';
+/** `retour` : retour libre du mentor (plan RH) ; les trois autres valeurs ne subsistent que dans les anciens bilans. */
+export type ParrainAvis = 'favorable' | 'prolonger' | 'defavorable' | 'retour';
 export interface ParrainageDetails {
     actorId?: string;
     endActorId?: string;
