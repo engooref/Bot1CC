@@ -43,12 +43,12 @@ export type SiteDecision = 'accepted' | 'rejected';
 
 /**
  * Décision prise sur le site (onglet RH > Candidatures) : statut cible de la demande, ou null si rien à faire.
- * Acceptée : les demandes encore en phase Postulant sont clôturées en « integrated » ; un Candidat est
- * clôturé par le suivi de parrainage dès qu'il porte le rôle Membre. Rejetée : refus à tout stade avant l'intégration.
+ * Acceptée : toute demande en cours, Candidat compris, passe à « integrated » (statut final Citoyen). Rejetée : refus à tout stade
+ * avant l'intégration.
  */
 export function siteDecisionTarget(decision: SiteDecision, status: RecrutementStatus): RecrutementStatus | null {
     const inProgress = status === 'waiting_rsi' || status === 'review' || status === 'postulant' || status === 'awaiting_mentor';
-    if (decision === 'accepted') return inProgress ? 'integrated' : null;
+    if (decision === 'accepted') return inProgress || status === 'candidate' ? 'integrated' : null;
     return inProgress || status === 'candidate' ? 'refused' : null;
 }
 
@@ -160,8 +160,9 @@ export class RecrutementManager {
         if (!found) {
             return { found: false, changed: false };
         }
-        if (decision === 'rejected' && found.status === 'candidate') {
-            await this.bot.parrainageManager?.closeForRequest(found.id, actorId, 'Candidature rejetée depuis le site');
+        if (found.status === 'candidate') {
+            // Le suivi de parrainage est clôturé avant le changement de statut (acceptation comme rejet).
+            await this.bot.parrainageManager?.closeForRequest(found.id, actorId, decision === 'accepted' ? 'Admission finalisée depuis le site' : 'Candidature rejetée depuis le site');
         }
         const reason = decision === 'accepted' ? 'Acceptée depuis le site.' : 'Rejetée depuis le site.';
         const changed = await this.withLockedRequest(found.id, async (demande, entityManager) => {
@@ -424,7 +425,15 @@ export class RecrutementManager {
             return;
         }
         if (target === 'integrated') {
-            return; // Déjà membre : aucun rôle ni accès à modifier.
+            // Membre accepté : seul le rôle Candidat, devenu inutile, est retiré (Membre et [1CC] sont posés par le site).
+            const candidateRoleId = await settingsService.getString(SettingKeys.bot.recrutement.roleCandidat);
+            if (!candidateRoleId) return;
+            const member = await this.bot.guild.members.fetch({ user: demande.applicantId, force: true }).catch((err: { code?: number }) => {
+                if (err.code === 10007) return null;
+                throw err;
+            });
+            if (member?.roles.cache.has(candidateRoleId)) await member.roles.remove(candidateRoleId, 'Admission finalisée');
+            return;
         }
         const ticket = await this.getTextChannel(demande.channelId!);
         if (target === 'expired') {

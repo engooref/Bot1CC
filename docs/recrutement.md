@@ -107,6 +107,7 @@ L'onglet RH > Candidatures du site accepte ou rejette un candidat. Le site prév
 | Décision | Étape de la demande | Effet |
 | --- | --- | --- |
 | `accepted` | `waiting_rsi`, `review`, `postulant`, `awaiting_mentor` | `integrated` : aucun rôle retiré, aucun message « ticket fermé » |
+| `accepted` | `candidate` | `integrated` (statut final Citoyen) : le suivi de parrainage est clôturé et le rôle Candidat retiré ; Membre et `[1CC]` sont posés par le site. Le scheduler fait de même pour un Candidat qui porte déjà le rôle Membre |
 | `accepted` | `candidate` | aucun changement : le suivi de parrainage clôt le dossier dès que le rôle Membre est présent |
 | `rejected` | `waiting_rsi`, `review`, `postulant`, `awaiting_mentor` | `refused` : comportement du refus RH (rôles attribuables et préfixe retirés, ticket conservé) |
 | `rejected` | `candidate` | suivi de parrainage clôturé puis `refused` |

@@ -150,7 +150,7 @@ export class SchedulerRH {
 
     private async alreadyMember(demande: RecrutementDemande): Promise<boolean> {
         const roleId = this.bot.roleMember?.id;
-        const openStatus = demande.status === 'waiting_rsi' || demande.status === 'review' || demande.status === 'awaiting_mentor';
+        const openStatus = demande.status === 'waiting_rsi' || demande.status === 'review' || demande.status === 'awaiting_mentor' || demande.status === 'candidate';
         if (!roleId || !openStatus || (demande.pendingStatus && demande.pendingStatus !== 'review')) {
             return false;
         }
