@@ -1212,6 +1212,8 @@ test('le scheduler écrit la prochaine échéance dans mentorship en conservant 
     assert.equal(f.d.mentorship.cleInconnue, 'conservee');
     assert.equal(f.d.mentorship.nextDeadlineType, 'ticket_inactivity');
     assert.equal(f.d.mentorship.nextDeadlineAt, new Date(f.d.lastActivityAt.getTime() + 7 * DAY_MS).toISOString());
+});
+
 test('le scheduler passe un Candidat déjà Membre au statut final et retire le rôle Candidat', async () => {
     const f = fixture({ status: 'candidate' });
     f.applicant.roles.cache.set(ids.candidate, { id: ids.candidate });
