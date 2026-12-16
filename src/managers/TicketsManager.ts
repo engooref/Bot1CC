@@ -10,7 +10,7 @@ import { ViewHandlers } from "../view/BaseView.js";
 import { Message, GuildMember } from "discord.js";
 import { settingsService } from "../services/SettingsService.js";
 import { SettingKeys } from "../constants/SettingKeys.js";
-import { AMI_TICKET_TYPE_NAME, canDecideAmi, isFreshArrival, isOtherArrival, mentionsToAdd, OTHER_TICKET_TYPE_NAME, selectableTicketTypes } from "../utils/TicketAccess.js";
+import { AMI_TICKET_TYPE_NAME, canCloseTicket, canDecideAmi, isFreshArrival, isOtherArrival, mentionsToAdd, OTHER_TICKET_TYPE_NAME, selectableTicketTypes } from "../utils/TicketAccess.js";
 import { maskMemberChannels, restoreMemberChannels, type SavedChannelAccessMap } from "../utils/ChannelMask.js";
 import { arrivalDelayMs } from "../utils/RecruitmentDelays.js";
 
@@ -163,7 +163,7 @@ export class TicketManager {
     }
 
     /** Crée le salon et l'enregistrement d'un ticket pour un membre (à sa demande ou ouvert par le bot). */
-    private async openTicket(userId: string, username: string, type: TicketType, intro?: string) {
+    private async openTicket(userId: string, username: string, type: TicketType, intro?: string, closeButton = true) {
         const roleType = this.bot.guild.roles.cache.get(type.roleAuth);
 
         const adminRoles = this.bot.guild.roles.cache.filter(role =>
@@ -226,21 +226,20 @@ export class TicketManager {
 
         await this.em.persist(ticket).flush();
 
-        const view = new CloseTicketView(this.bot, ticket.id);
-
-        await view.sendOrEdit( channel, null,
-            {
-                content: intro,
-                allowedMentions: { users: [userId], roles: roleType ? [roleType.id] : [] },
-                embeds: [
-                    {
-                        title: `Ticket n°${ticket.id} Créé`,
-                        description: `Votre ticket a été créé avec succès. ${roleType ? `${roleType}` : ''}\nUtilisez les options ci-dessous pour le gérer.`,
-                        color: Math.floor(Math.random()*0xffffff)
-                    }
-                ]
-            }
-        );
+        const message = {
+            content: intro,
+            allowedMentions: { users: [userId], roles: roleType ? [roleType.id] : [] },
+            embeds: [
+                {
+                    title: `Ticket n°${ticket.id} Créé`,
+                    description: `Votre ticket a été créé avec succès. ${roleType ? `${roleType}` : ''}${closeButton ? '\nUtilisez les options ci-dessous pour le gérer.' : ''}`,
+                    color: Math.floor(Math.random()*0xffffff)
+                }
+            ]
+        };
+        // Sans bouton Clôturer (ticket Ami) : seule la décision de l'équipe clôt le ticket, et lève les accès masqués.
+        if (closeButton) await new CloseTicketView(this.bot, ticket.id).sendOrEdit(channel, null, message);
+        else await channel.send(message);
         await this.logger.debug(`Ticket n°${ticket.id} Créer`)
         return { channel, ticket };
     }
@@ -300,7 +299,21 @@ export class TicketManager {
             `<@${current.id}> vous avez terminé l'accueil sans choisir de motif : décrivez ici votre demande, l'équipe vous répondra.`);
     }
 
+    /** Faux (et le dit au membre) si le ticket est automatique et que le membre n'est ni RH ni administrateur. */
+    private async mayClose(interaction: ButtonInteraction | ModalSubmitInteraction, ticket: TicketBots): Promise<boolean> {
+        const member = await this.bot.guild.members.fetch(interaction.user.id).catch(() => null);
+        const roleIds = member ? [...member.roles.cache.keys()] : [];
+        const isAdmin = !!member?.permissions.has(PermissionsBitField.Flags.Administrator);
+        if (canCloseTicket(ticket.type.name, roleIds, ticket.type.roleAuth, isAdmin)) return true;
+        const content = "Ce ticket est ouvert par le bot : seuls les RH et les administrateurs peuvent le clôturer.";
+        if (interaction.isRepliable() && !interaction.replied && !interaction.deferred) await interaction.reply({ content, flags: MessageFlags.Ephemeral });
+        else await interaction.followUp({ content, flags: MessageFlags.Ephemeral });
+        return false;
+    }
+
     public async closeForm(interaction: ButtonInteraction, data: any) {
+        const target = await this.em.findOne(TicketBots, { id: data.id }, { populate: ['type'] });
+        if (target && !await this.mayClose(interaction, target)) return;
         const modal = new ModalBuilder()
         .setCustomId(Handlers.SubmitClose)  
         .setTitle('Clôture du Ticket')
@@ -341,11 +354,16 @@ export class TicketManager {
     }
 
     public async modalSubmit(interaction: ModalSubmitInteraction, data: any) {
+        const ticket = await this.em.findOneOrFail(TicketBots, {id: data.id}, { populate: ['type'] })
+        if (!await this.mayClose(interaction, ticket)) return;
         await interaction.deferReply();
-        
-        const ticket = await this.em.findOneOrFail(TicketBots, {id: data.id})
         const reason = interaction.fields.getTextInputValue('select_clotureModal') !== '' ? interaction.fields.getTextInputValue('select_clotureModal') : 'Aucune raison indiquée';
-        await this.finalizeClose(ticket, interaction.user.id, `${interaction.user}`, reason);
+        if (ticket.type.name.trim().toLowerCase() === AMI_TICKET_TYPE_NAME) {
+            // Ticket Ami clos par le bouton Clôturer (anciens tickets) : les salons masqués sont rétablis.
+            await this.releaseAmi(ticket, ticket.userId, await this.amiSavedAccess(ticket), false, interaction.user.id, `${interaction.user}`, reason);
+        } else {
+            await this.finalizeClose(ticket, interaction.user.id, `${interaction.user}`, reason);
+        }
 
         try {
         await interaction.deleteReply();
@@ -420,7 +438,7 @@ export class TicketManager {
                 onlyBeyondEveryone: true,
             });
             const { channel, ticket } = await this.openTicket(member.id, member.user.username, type,
-                `<@${member.id}> bienvenue : votre statut d'Ami doit être vérifié par l'équipe. En attendant, vous gardez l'accès à l'accueil. Indiquez ici quel membre du 1CC vous connaît.`);
+                `<@${member.id}> bienvenue : votre statut d'Ami doit être vérifié par l'équipe. En attendant, vous gardez l'accès à l'accueil. Indiquez ici quel membre du 1CC vous connaît.`, false);
             await new AmiTicketView(this.bot, ticket.id, member.id, saved).send(channel as TextChannel, {
                 content: `Vérification de l'Ami <@${member.id}> : un RH ou un administrateur peut valider ou refuser.`,
                 allowedMentions: { parse: [] },
@@ -469,8 +487,13 @@ export class TicketManager {
         if (!type) return;
         const ticket = await this.em.findOne(TicketBots, { userId: member.id, type, closedUserId: '0' });
         if (!ticket) return;
-        const context = await this.em.fork().findOne(InteractionContext, { channelId: ticket.channelId, handlerKey: ViewHandlers.TicketsHandler, customId: Handlers.AmiValidate });
-        const saved = ((context?.data as any)?.saved ?? {}) as SavedChannelAccessMap;
+        const saved = await this.amiSavedAccess(ticket);
         await this.releaseAmi(ticket, member.id, saved, false, this.bot.user!.id, `${this.bot.user}`, 'Ami devenu Postulant : la candidature suit son cours');
+    }
+
+    /** Salons masqués à l'Ami d'un ticket, gardés dans les données des boutons Valider / Refuser. */
+    private async amiSavedAccess(ticket: TicketBots): Promise<SavedChannelAccessMap> {
+        const context = await this.em.fork().findOne(InteractionContext, { channelId: ticket.channelId, handlerKey: ViewHandlers.TicketsHandler, customId: Handlers.AmiValidate });
+        return ((context?.data as any)?.saved ?? {}) as SavedChannelAccessMap;
     }
 }
