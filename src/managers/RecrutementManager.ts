@@ -18,6 +18,7 @@ import { RecrutementParrainage } from '../entities/recrutement/RecrutementParrai
 import { closedTicketDue, closedTicketNotice, ticketDeleted, ticketMarker } from '../utils/ClosedTicket.js';
 import { staffLink } from '../utils/NotifyRH.js';
 import { editMemberOverwrite } from '../utils/PermissionOverwrites.js';
+import { maskMemberChannels, restoreMemberChannels } from '../utils/ChannelMask.js';
 import RecrutementView, { RecruitmentActions, recruitmentLabels } from '../view/RecrutementView.js';
 
 const TICKET_PERMISSIONS = [P.ViewChannel, P.SendMessages, P.ReadMessageHistory];
@@ -417,55 +418,21 @@ export class RecrutementManager {
 
     private async syncPostulantAccess(demande: RecrutementDemande, entityManager: EntityManager) {
         const restricted = ['waiting_rsi', 'review'].includes(demande.status);
-        const channels = await this.bot.guild.channels.fetch();
         const saved = demande.postulantChannelAccess ?? {};
         if (restricted) {
             const roleId = await settingsService.getString(SettingKeys.bot.roles.postulant);
             const role = roleId ? await this.bot.guild.roles.fetch(roleId) : null;
             if (!role) throw new Error('Le rôle Postulant est introuvable.');
             const admissionCategory = await settingsService.getString(SettingKeys.bot.recrutement.categoryAdmission);
-            // Sauvegarder tous les états avant de modifier une catégorie synchronisée.
-            for (const channel of channels.values()) {
-                if (!channel || !('permissionOverwrites' in channel) || channel.id === demande.channelId || channel.id === admissionCategory) continue;
-                const roleAccess = channel.permissionOverwrites.cache.get(role.id);
-                const granted = roleAccess?.allow.has(P.ViewChannel)
-                    || (!channel.permissionsFor(this.bot.guild.roles.everyone)?.has(P.ViewChannel)
-                        && channel.permissionsFor(role)?.has(P.ViewChannel));
-                if (!granted || saved[channel.id]) continue;
-                const overwrite = channel.permissionOverwrites.cache.get(demande.applicantId);
-                saved[channel.id] = {
-                    hadOverwrite: !!overwrite,
-                    viewChannel: overwrite?.allow.has(P.ViewChannel) ? true : overwrite?.deny.has(P.ViewChannel) ? false : null,
-                };
-            }
-            demande.postulantChannelAccess = saved;
-            await entityManager.flush();
-            // Les enfants d’abord évitent de sauvegarder un refus propagé par leur catégorie.
-            const ordered = [...channels.values()].sort((a, b) => Number(a?.type === ChannelType.GuildCategory) - Number(b?.type === ChannelType.GuildCategory));
-            for (const channel of ordered) {
-                if (!channel || !saved[channel.id] || !('permissionOverwrites' in channel)) continue;
-                if (!channel.permissionOverwrites.cache.get(demande.applicantId)?.deny.has(P.ViewChannel)) {
-                    await editMemberOverwrite(channel, demande.applicantId, { ViewChannel: false }, 'Recrutement : accès réservé à l’étape entretien vocal');
-                }
-            }
+            await maskMemberChannels(this.bot.guild, demande.applicantId, role, saved, {
+                skip: channel => channel.id === demande.channelId || channel.id === admissionCategory,
+                reason: 'Recrutement : accès réservé à l’étape entretien vocal',
+            }, async savedNow => {
+                demande.postulantChannelAccess = savedNow;
+                await entityManager.flush();
+            });
         } else {
-            // Restaurer uniquement ViewChannel, sans toucher aux autres droits individuels.
-            const ordered = Object.keys(saved).sort((a, b) => Number(channels.get(b)?.type === ChannelType.GuildCategory) - Number(channels.get(a)?.type === ChannelType.GuildCategory));
-            for (const channelId of ordered) {
-                const channel = channels.get(channelId);
-                const previous = saved[channelId];
-                if (channel && 'permissionOverwrites' in channel) {
-                    const overwrite = channel.permissionOverwrites.cache.get(demande.applicantId);
-                    if (overwrite?.deny.has(P.ViewChannel)) {
-                        const restored = await editMemberOverwrite(channel, demande.applicantId, { ViewChannel: previous.viewChannel }, 'Recrutement : fin du blocage des accès Postulant');
-                        if (restored && 'permissionOverwrites' in restored && !previous.hadOverwrite && restored.permissionOverwrites.cache.get(demande.applicantId)?.allow.bitfield === 0n
-                            && restored.permissionOverwrites.cache.get(demande.applicantId)?.deny.bitfield === 0n) {
-                            await channel.permissionOverwrites.delete(demande.applicantId);
-                        }
-                    }
-                }
-                delete saved[channelId];
-            }
+            await restoreMemberChannels(this.bot.guild, demande.applicantId, saved, 'Recrutement : fin du blocage des accès Postulant');
             demande.postulantChannelAccess = saved;
             await entityManager.flush();
         }

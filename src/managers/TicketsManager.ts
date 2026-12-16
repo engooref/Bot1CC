@@ -1,7 +1,7 @@
 import { EntityManager } from "@mikro-orm/core";
 import { Client, Guild, TextChannel,  CategoryChannel, ChannelType, PermissionFlagsBits, ButtonInteraction, StringSelectMenuInteraction, ActionRowBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, ModalSubmitInteraction, MessageFlags, OverwriteResolvable, PermissionsBitField } from "discord.js";
 import { BotManager } from "../BotManager.js";
-import TicketTypeSelectView, { CloseTicketView, Handlers, OpenTicketView } from "../view/TicketsView.js";
+import TicketTypeSelectView, { AmiTicketView, CloseTicketView, Handlers, OpenTicketView } from "../view/TicketsView.js";
 import { getManagerLogger } from "../logger.js";
 import { TicketType } from "../entities/tickets/TicketType.js";
 import { TicketBots } from "../entities/tickets/TicketBots.js";
@@ -10,7 +10,9 @@ import { ViewHandlers } from "../view/BaseView.js";
 import { Message, GuildMember } from "discord.js";
 import { settingsService } from "../services/SettingsService.js";
 import { SettingKeys } from "../constants/SettingKeys.js";
-import { isOtherArrival, mentionsToAdd, OTHER_TICKET_TYPE_NAME } from "../utils/TicketAccess.js";
+import { AMI_TICKET_TYPE_NAME, canDecideAmi, isFreshArrival, isOtherArrival, mentionsToAdd, OTHER_TICKET_TYPE_NAME } from "../utils/TicketAccess.js";
+import { maskMemberChannels, restoreMemberChannels, type SavedChannelAccessMap } from "../utils/ChannelMask.js";
+import { arrivalDelayMs } from "../utils/RecruitmentDelays.js";
 
 const CATEGORY_NAME = "Assistance";
 
@@ -326,33 +328,8 @@ export class TicketManager {
         await interaction.deferReply();
         
         const ticket = await this.em.findOneOrFail(TicketBots, {id: data.id})
-
-        ticket.closed = new Date();
-        ticket.closedUserId = interaction.user.id;
-        ticket.closedMessage = interaction.fields.getTextInputValue('select_clotureModal') !== '' ? interaction.fields.getTextInputValue('select_clotureModal') : 'Aucune raison indiquée';
-        await this.em.persist(ticket).flush();
-
-        const userOpen = await this.bot.guild.members.fetch(ticket.userId);
-        const embed = {
-            title: 'Clôture Ticket',
-            description: 'Récapitulatif Ticket',
-            color: Math.floor(Math.random()*0xffffff),
-            fields: [
-                { name: 'Numéro de ticket :', value: `${ticket.id}`, inline: false },
-                { name: 'Ouverture le :', value: `\`\`\`${ticket.open.toLocaleString('fr-FR')}\`\`\``, inline: true },
-                { name: 'Ouvert par :', value: `${userOpen}`, inline: true },
-                { name: '', value: '', inline: false},
-                { name: 'Clôturé le :', value: `\`\`\`${ticket.closed.toLocaleString('fr-FR')}\`\`\``, inline: true },
-                { name: 'Clôturé par :', value: `${interaction.user}`, inline: true },
-                { name: 'Raison Clôture :', value: ticket.closedMessage, inline: false }
-            ]
-        };
-        const recapChan = await this.ensureRecapChannel();
-        if (recapChan) await recapChan.send({ embeds: [embed] });
-        const chan = this.bot.guild.channels.cache.get(ticket.channelId) as TextChannel;
-        if (chan) await chan.delete();
-
-        await userOpen.send({ embeds: [embed] });
+        const reason = interaction.fields.getTextInputValue('select_clotureModal') !== '' ? interaction.fields.getTextInputValue('select_clotureModal') : 'Aucune raison indiquée';
+        await this.finalizeClose(ticket, interaction.user.id, `${interaction.user}`, reason);
 
         try {
         await interaction.deleteReply();
@@ -362,5 +339,122 @@ export class TicketManager {
         await this.logger.debug(`Ticket n°${ticket.id} Cloturé -> ${ticket.closedMessage}`)
 
         this.em.nativeDelete(InteractionContext, {messageId: interaction.message?.id})
+    }
+
+    /** Clôture un ticket : enregistrement, récapitulatif, suppression du salon, message privé au membre (s'il accepte). */
+    private async finalizeClose(ticket: TicketBots, closerId: string, closerLabel: string, reason: string) {
+        ticket.closed = new Date();
+        ticket.closedUserId = closerId;
+        ticket.closedMessage = reason;
+        await this.em.persist(ticket).flush();
+
+        const userOpen = await this.bot.guild.members.fetch(ticket.userId).catch(() => null);
+        const embed = {
+            title: 'Clôture Ticket',
+            description: 'Récapitulatif Ticket',
+            color: Math.floor(Math.random()*0xffffff),
+            fields: [
+                { name: 'Numéro de ticket :', value: `${ticket.id}`, inline: false },
+                { name: 'Ouverture le :', value: `\`\`\`${ticket.open.toLocaleString('fr-FR')}\`\`\``, inline: true },
+                { name: 'Ouvert par :', value: userOpen ? `${userOpen}` : `<@${ticket.userId}>`, inline: true },
+                { name: '', value: '', inline: false},
+                { name: 'Clôturé le :', value: `\`\`\`${ticket.closed.toLocaleString('fr-FR')}\`\`\``, inline: true },
+                { name: 'Clôturé par :', value: closerLabel, inline: true },
+                { name: 'Raison Clôture :', value: ticket.closedMessage, inline: false }
+            ]
+        };
+        const recapChan = await this.ensureRecapChannel();
+        if (recapChan) await recapChan.send({ embeds: [embed] });
+        const chan = this.bot.guild.channels.cache.get(ticket.channelId) as TextChannel | undefined;
+        await this.em.nativeDelete(InteractionContext, { channelId: ticket.channelId });
+        if (chan) await chan.delete();
+        await userOpen?.send({ embeds: [embed] }).catch(() => undefined);
+    }
+
+    // --- Circuit Ami : accès restreints et ticket de vérification tant que le statut n'est pas validé ---
+
+    private amiInProgress = new Set<string>();
+
+    private async amiType(): Promise<TicketType | undefined> {
+        return (await this.em.fork().findAll(TicketType)).find(t => t.name.trim().toLowerCase() === AMI_TICKET_TYPE_NAME);
+    }
+
+    /**
+     * Le rôle Ami vient d'être ajouté (onboarding) : si l'arrivée est récente et que le type de ticket « Ami » existe, masque au membre
+     * les salons que le rôle ouvre et ouvre le ticket de vérification. Sans type « Ami », rien n'est fait (pas de masquage sans moyen de valider).
+     */
+    public async onAmiRoleAdded(member: GuildMember) {
+        if (member.user.bot || this.amiInProgress.has(member.id)) return;
+        const roleId = await settingsService.getString(SettingKeys.bot.roles.ami).catch(() => '');
+        if (!roleId || !member.roles.cache.has(roleId)) return;
+        if (!isFreshArrival(member.joinedTimestamp, Date.now(), await arrivalDelayMs())) return;
+        const type = await this.amiType();
+        if (!type) return;
+        const em = this.em.fork();
+        if (await em.findOne(TicketBots, { userId: member.id, type, closedUserId: '0' })) return;
+        const role = await this.bot.guild.roles.fetch(roleId);
+        if (!role) return;
+        this.amiInProgress.add(member.id);
+        const saved: SavedChannelAccessMap = {};
+        try {
+            const category = await this.ensureCategory();
+            await maskMemberChannels(this.bot.guild, member.id, role, saved, {
+                skip: channel => channel.id === category.id || channel.parentId === category.id,
+                reason: "Ami : accès réservés tant que le statut n'est pas vérifié",
+                onlyBeyondEveryone: true,
+            });
+            const { channel, ticket } = await this.openTicket(member.id, member.user.username, type,
+                `<@${member.id}> bienvenue : votre statut d'Ami doit être vérifié par l'équipe. En attendant, vous gardez l'accès à l'accueil. Indiquez ici quel membre du 1CC vous connaît.`);
+            await new AmiTicketView(this.bot, ticket.id, member.id, saved).send(channel as TextChannel, {
+                content: `Vérification de l'Ami <@${member.id}> : un RH ou un administrateur peut valider ou refuser.`,
+                allowedMentions: { parse: [] },
+            });
+        } catch (err) {
+            await restoreMemberChannels(this.bot.guild, member.id, saved, "Ami : ticket impossible à ouvrir").catch(() => undefined);
+            throw err;
+        } finally {
+            this.amiInProgress.delete(member.id);
+        }
+    }
+
+    /** Valider ou refuser un Ami depuis son ticket (réservé au rôle d'accès du type et aux administrateurs). */
+    public async amiDecision(interaction: ButtonInteraction, data: any, validate: boolean) {
+        const ticket = await this.em.findOne(TicketBots, { id: data.ticketId }, { populate: ['type'] });
+        const member = await this.bot.guild.members.fetch(interaction.user.id).catch(() => null);
+        const roleIds = member ? [...member.roles.cache.keys()] : [];
+        const isAdmin = !!member?.permissions.has(PermissionsBitField.Flags.Administrator);
+        if (!ticket || ticket.closedUserId !== '0') {
+            await interaction.reply({ content: 'Ce ticket est déjà clôturé.', flags: MessageFlags.Ephemeral });
+            return;
+        }
+        if (!canDecideAmi(roleIds, ticket.type.roleAuth, isAdmin)) {
+            await interaction.reply({ content: "Seuls les RH et les administrateurs peuvent valider ou refuser un Ami.", flags: MessageFlags.Ephemeral });
+            return;
+        }
+        await interaction.deferUpdate();
+        await this.releaseAmi(ticket, data.userId, data.saved ?? {}, !validate, interaction.user.id, `${interaction.user}`,
+            validate ? `Ami validé par ${interaction.user.username}` : `Ami refusé par ${interaction.user.username}`);
+    }
+
+    /** Lève les masquages (et retire le rôle Ami en cas de refus), puis clôture le ticket. */
+    private async releaseAmi(ticket: TicketBots, userId: string, saved: SavedChannelAccessMap, removeRole: boolean, closerId: string, closerLabel: string, reason: string) {
+        if (removeRole) {
+            const roleId = await settingsService.getString(SettingKeys.bot.roles.ami).catch(() => '');
+            const member = await this.bot.guild.members.fetch(userId).catch(() => null);
+            if (roleId && member?.roles.cache.has(roleId)) await member.roles.remove(roleId, reason);
+        }
+        await restoreMemberChannels(this.bot.guild, userId, saved, `Ami : ${reason}`);
+        await this.finalizeClose(ticket, closerId, closerLabel, reason);
+    }
+
+    /** Un Ami reçoit le rôle Postulant : le circuit Postulant prend le relais, son ticket Ami est fermé et ses masquages levés. */
+    public async onPostulantRoleAdded(member: GuildMember) {
+        const type = await this.amiType();
+        if (!type) return;
+        const ticket = await this.em.findOne(TicketBots, { userId: member.id, type, closedUserId: '0' });
+        if (!ticket) return;
+        const context = await this.em.fork().findOne(InteractionContext, { channelId: ticket.channelId, handlerKey: ViewHandlers.TicketsHandler, customId: Handlers.AmiValidate });
+        const saved = ((context?.data as any)?.saved ?? {}) as SavedChannelAccessMap;
+        await this.releaseAmi(ticket, member.id, saved, false, this.bot.user!.id, `${this.bot.user}`, 'Ami devenu Postulant : la candidature suit son cours');
     }
 }
