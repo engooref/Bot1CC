@@ -93,6 +93,10 @@ export class DiploManager {
             if (!thread.isThread() || !demande) throw new DiploError('Le fil de demande est introuvable.');
             if (thread.archived) await thread.setArchived(false);
             await thread.members.add(member.id);
+            if (international) {
+                await thread.members.add('508336034468200450').catch(() => undefined);
+            }
+
             await member.guild.members.fetch();
             const role = await member.guild.roles.fetch(roleId);
             const additions = await Promise.allSettled(role!.members.map(diplomat => thread.members.add(diplomat.id)));
