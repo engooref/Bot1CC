@@ -78,7 +78,7 @@ export class MetierRoleManager {
       .setColor(0x2b6cb0);
     for (const m of this.metiers) {
       const role = this.bot.guild.roles.cache.get(m.roleId);
-      if (role) embed.addFields({ name: '​', value: `${m.emoji} : ${m.nom}`, inline: false });
+      if (role) embed.addFields({ name: '', value: `${m.emoji} : ${m.nom}`, inline: false });
       else void this.logger.warn(`Rôle ${m.roleId} introuvable pour le métier « ${m.nom} ».`);
     }
 
