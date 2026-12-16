@@ -7,6 +7,10 @@ import { TicketType } from "../entities/tickets/TicketType.js";
 import { TicketBots } from "../entities/tickets/TicketBots.js";
 import { ComponentType, InteractionContext } from "../entities/ui/ViewContext.js";
 import { ViewHandlers } from "../view/BaseView.js";
+import { Message, GuildMember } from "discord.js";
+import { settingsService } from "../services/SettingsService.js";
+import { SettingKeys } from "../constants/SettingKeys.js";
+import { isOtherArrival, mentionsToAdd, OTHER_TICKET_TYPE_NAME } from "../utils/TicketAccess.js";
 
 const CATEGORY_NAME = "Assistance";
 
@@ -134,7 +138,15 @@ export class TicketManager {
 
     public async createTickets(interaction: StringSelectMenuInteraction, data: any) {
         const type = this.types.find(t => t.id == Number(interaction.values[0]))!;
-        const roleType = this.bot.guild.roles.cache.get(type.roleAuth); 
+        const { channel } = await this.openTicket(interaction.user.id, interaction.user.username, type);
+
+        await interaction.update({ content: `Votre ticket a été créé dans <#${channel.id}>`, components: [] });
+        await this.em.nativeDelete(InteractionContext, {messageId: interaction.message.id});
+    }
+
+    /** Crée le salon et l'enregistrement d'un ticket pour un membre (à sa demande ou ouvert par le bot). */
+    private async openTicket(userId: string, username: string, type: TicketType, intro?: string) {
+        const roleType = this.bot.guild.roles.cache.get(type.roleAuth);
 
         const adminRoles = this.bot.guild.roles.cache.filter(role =>
             role.permissions.has(PermissionsBitField.Flags.Administrator),
@@ -149,7 +161,7 @@ export class TicketManager {
             },
             // Autoriser l’utilisateur
             {
-                id: interaction.user.id,
+                id: userId,
                 allow: [
                 PermissionsBitField.Flags.ViewChannel,
                 PermissionsBitField.Flags.SendMessages,
@@ -177,7 +189,7 @@ export class TicketManager {
         const guild = this.bot.guild;
         const category = await this.ensureCategory();
         const channel = await guild.channels.create({
-            name: `tickets-${interaction.user.username.replace(' ', '-').toLowerCase()}`, 
+            name: `tickets-${username.replace(' ', '-').toLowerCase()}`,
             type: ChannelType.GuildText,
             parent: category.id,
             permissionOverwrites: overwrites
@@ -191,30 +203,83 @@ export class TicketManager {
             closedUserId: '0',
             issue: '',
             open: new Date(),
-            userId: interaction.user.id
+            userId: userId
         })
 
         await this.em.persist(ticket).flush();
-        
+
         const view = new CloseTicketView(this.bot, ticket.id);
 
         await view.sendOrEdit( channel, null,
-            { 
+            {
+                content: intro,
+                allowedMentions: { users: [userId], roles: roleType ? [roleType.id] : [] },
                 embeds: [
-                    { 
-                        title: `Ticket n°${ticket.id} Créé`, 
-                        description: `Votre ticket a été créé avec succès. ${roleType ? `${roleType}` : ''}\nUtilisez les options ci-dessous pour le gérer.`, 
+                    {
+                        title: `Ticket n°${ticket.id} Créé`,
+                        description: `Votre ticket a été créé avec succès. ${roleType ? `${roleType}` : ''}\nUtilisez les options ci-dessous pour le gérer.`,
                         color: Math.floor(Math.random()*0xffffff)
                     }
-                ] 
+                ]
             }
         );
- 
-        await interaction.update({ content: `Votre ticket a été créé dans <#${channel.id}>`, components: [] });
         await this.logger.debug(`Ticket n°${ticket.id} Créer`)
+        return { channel, ticket };
+    }
 
-        await this.em.nativeDelete(InteractionContext, {messageId: interaction.message.id});
+    /**
+     * Un membre mentionné dans un ticket y est ajouté (comme dans un fil privé).
+     * Seuls les salons de tickets ouverts de la catégorie Assistance sont concernés.
+     */
+    public async onMessage(message: Message) {
+        if (message.author.bot || !message.inGuild() || message.guildId !== this.bot.guild.id || !message.mentions.users.size) return;
+        const channel = message.channel;
+        if (channel.type !== ChannelType.GuildText || channel.parent?.name !== CATEGORY_NAME) return;
+        const ticket = await this.em.fork().findOne(TicketBots, { channelId: channel.id, closedUserId: '0' });
+        if (!ticket) return;
 
+        const toAdd = mentionsToAdd(message.mentions.users, message.author.id, userId => {
+            const overwrite = channel.permissionOverwrites.cache.get(userId);
+            return !!overwrite?.allow.has(PermissionsBitField.Flags.ViewChannel);
+        });
+        const added: string[] = [];
+        for (const userId of toAdd) {
+            const member = await this.bot.guild.members.fetch(userId).catch(() => null);
+            if (!member) continue;
+            await channel.permissionOverwrites.edit(member, {
+                ViewChannel: true,
+                SendMessages: true,
+                ReadMessageHistory: true,
+            }, { reason: `Mentionné par ${message.author.username} dans le ticket` });
+            added.push(userId);
+        }
+        if (added.length) {
+            await channel.send({
+                content: `${added.map(id => `<@${id}>`).join(', ')} ajouté${added.length > 1 ? 's' : ''} au ticket par ${message.author}.`,
+                allowedMentions: { users: added, parse: [] },
+            });
+        }
+    }
+
+    /**
+     * Fin d'onboarding sans motif (ni Postulant, Ambassadeur ni Ami) : ticket « Autre » ouvert dans Assistance,
+     * visible par le membre, le rôle du type de ticket (RH) et les administrateurs. Sans type « Autre » : rien.
+     */
+    public async onOnboardingCompleted(member: GuildMember, delayMs = 10_000) {
+        if (member.user.bot) return;
+        const em = this.em.fork();
+        const type = (await em.findAll(TicketType)).find(t => t.name.trim().toLowerCase() === OTHER_TICKET_TYPE_NAME);
+        if (!type) return;
+        // Les rôles posés par l'onboarding peuvent arriver après le drapeau : on attend avant de conclure.
+        if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
+        const current = await this.bot.guild.members.fetch({ user: member.id, force: true }).catch(() => null);
+        if (!current) return;
+        const motifs = await Promise.all([SettingKeys.bot.roles.postulant, SettingKeys.bot.diplomatie.roleAmbassadeur, SettingKeys.bot.roles.ami]
+            .map(key => settingsService.getString(key).catch(() => '')));
+        if (!isOtherArrival(current.roles.cache.keys(), motifs)) return;
+        if (await em.findOne(TicketBots, { userId: current.id, type, closedUserId: '0' })) return;
+        await this.openTicket(current.id, current.user.username, type,
+            `<@${current.id}> vous avez terminé l'accueil sans choisir de motif : décrivez ici votre demande, l'équipe vous répondra.`);
     }
 
     public async closeForm(interaction: ButtonInteraction, data: any) {
