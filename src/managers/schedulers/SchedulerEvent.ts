@@ -335,8 +335,13 @@ export class SchedulerEvent {
 
       const has = channel.name.endsWith('📅');
       try {
-        if (wanted.has(channel.id) && !has) await channel.setName(channel.name + '📅');
-        else if (!wanted.has(channel.id) && has) await channel.setName(channel.name.slice(0, -'📅'.length));
+        if (wanted.has(channel.id) && !has) {
+          await channel.setName(channel.name + '📅');
+          this.logger.info({ msg: 'Icône calendrier ajoutée au canal (resynchronisation)', channelId: channel.id, channelName: channel.name });
+        } else if (!wanted.has(channel.id) && has) {
+          await channel.setName(channel.name.slice(0, -'📅'.length));
+          this.logger.info({ msg: 'Icône calendrier retirée du canal (resynchronisation)', channelId: channel.id, channelName: channel.name });
+        }
       } catch (err) {
         this.logger.error({ msg: 'Erreur renommage icône calendrier', channelId: channel.id, err });
       }

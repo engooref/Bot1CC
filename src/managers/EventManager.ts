@@ -607,8 +607,13 @@ export class EventManager {
     try {
       const wanted = (await this.getIconChannelIds(opts)).has(channel.id);
       const has = channel.name.endsWith('📅');
-      if (wanted && !has) await channel.setName(channel.name + '📅');
-      else if (!wanted && has) await channel.setName(channel.name.slice(0, -'📅'.length));
+      if (wanted && !has) {
+        await channel.setName(channel.name + '📅');
+        this.logger.info({ msg: 'Icône calendrier ajoutée au canal', channelId: channel.id, channelName: channel.name });
+      } else if (!wanted && has) {
+        await channel.setName(channel.name.slice(0, -'📅'.length));
+        this.logger.info({ msg: 'Icône calendrier retirée du canal', channelId: channel.id, channelName: channel.name });
+      }
     } catch (err) {
       await this.logger.error({ msg: "Erreur lors de la mise à jour de l'icône calendrier", channelId: channel.id, err });
     }
