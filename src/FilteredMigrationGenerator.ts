@@ -1,6 +1,6 @@
 import { TSMigrationGenerator } from '@mikro-orm/migrations';
 
-const ALLOWED_TABLES = ['view_context', 'diplomatie_corporation', 'diplomatie_demande'];  // tableName en base
+const ALLOWED_TABLES = ['view_context', 'diplomatie_corporation', 'diplomatie_demande', 'diplomatie_note'];  // tableName en base
 
 export class FilteredMigrationGenerator extends TSMigrationGenerator {
 

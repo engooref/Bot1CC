@@ -37,6 +37,38 @@
         "name": "ambassade",
         "description": "Affiche la fiche enregistrée de la corporation de ce salon (visible par vous seul)",
         "options": []
+      },
+      {
+        "type": "SUB_COMMAND",
+        "name": "note-ajouter",
+        "description": "Ajoute une note interne sur la corporation de ce salon (staff uniquement)",
+        "options": [
+          {
+            "type": "STRING",
+            "name": "texte",
+            "description": "Contenu de la note (1500 caractères maximum)",
+            "required": true
+          }
+        ]
+      },
+      {
+        "type": "SUB_COMMAND",
+        "name": "note-liste",
+        "description": "Liste les notes internes de la corporation de ce salon (visible par vous seul)",
+        "options": []
+      },
+      {
+        "type": "SUB_COMMAND",
+        "name": "note-supprimer",
+        "description": "Supprime une note interne de cette corporation (son auteur ou un admin)",
+        "options": [
+          {
+            "type": "INTEGER",
+            "name": "numero",
+            "description": "Numéro de la note (voir note-liste)",
+            "required": true
+          }
+        ]
       }
     ],
     "handler": "diplomacyHandler"

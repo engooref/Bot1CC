@@ -1,5 +1,5 @@
 // Crée, dans la base de DÉVELOPPEMENT LOCAL, les tables que le bot possède lui-même et que le schéma du site ne contient pas :
-// view_context, diplomatie_corporation, diplomatie_demande (la même liste que src/FilteredMigrationGenerator.ts).
+// view_context, diplomatie_corporation, diplomatie_demande, diplomatie_note (la même liste que src/FilteredMigrationGenerator.ts).
 // Les autres tables viennent des migrations de Site1CC. Aucune table existante n'est modifiée, rien n'est supprimé.
 // Usage : node scripts/dev-init-tables.mjs          (affiche seulement ce qui serait créé)
 //         node scripts/dev-init-tables.mjs --run    (crée les tables absentes)
@@ -8,7 +8,7 @@ import 'dotenv/config';
 import { MikroORM } from '@mikro-orm/mysql';
 import config from '../dist/src/mikro-orm.config.js';
 
-const TABLES = ['view_context', 'diplomatie_corporation', 'diplomatie_demande'];
+const TABLES = ['view_context', 'diplomatie_corporation', 'diplomatie_demande', 'diplomatie_note'];
 const HOTES_LOCAUX = ['host.docker.internal', 'localhost', '127.0.0.1', 'db'];
 const executer = process.argv.includes('--run');
 
