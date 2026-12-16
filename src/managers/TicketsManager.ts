@@ -262,7 +262,7 @@ export class TicketManager {
     }
 
     /**
-     * Fin d'onboarding sans motif (ni Postulant, Ambassadeur ni Ami) : ticket « Autre » ouvert dans Assistance,
+     * Fin d'onboarding sans motif (ni Postulant, Ambassadeur FR ou International, ni Ami) : ticket « Autre » ouvert dans Assistance,
      * visible par le membre, le rôle du type de ticket (RH) et les administrateurs. Sans type « Autre » : rien.
      */
     public async onOnboardingCompleted(member: GuildMember, delayMs = 10_000) {
@@ -274,7 +274,7 @@ export class TicketManager {
         if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
         const current = await this.bot.guild.members.fetch({ user: member.id, force: true }).catch(() => null);
         if (!current) return;
-        const motifs = await Promise.all([SettingKeys.bot.roles.postulant, SettingKeys.bot.diplomatie.roleAmbassadeur, SettingKeys.bot.roles.ami]
+        const motifs = await Promise.all([SettingKeys.bot.roles.postulant, SettingKeys.bot.diplomatie.roleAmbassadeur, SettingKeys.bot.diplomatie.international.roleAmbassadeur, SettingKeys.bot.roles.ami]
             .map(key => settingsService.getString(key).catch(() => '')));
         if (!isOtherArrival(current.roles.cache.keys(), motifs)) return;
         if (await em.findOne(TicketBots, { userId: current.id, type, closedUserId: '0' })) return;

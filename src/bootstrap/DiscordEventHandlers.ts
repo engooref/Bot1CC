@@ -1,6 +1,7 @@
 import { ButtonInteractionGuard } from '../utils/ButtonInteractionGuard.js';
 import { SettingKeys } from '../constants/SettingKeys.js';
 import { applyArrivalPrefix } from '../utils/ArrivalPrefix.js';
+import { ambassadesForRoles } from '../utils/AmbassadeRoles.js';
 import { DEFAULT_YOUNG_ACCOUNT_MIN_DAYS, isYoungAccount, shouldRejectYoungAccount } from '../utils/YoungAccount.js';
 import {
   Role,
@@ -248,7 +249,6 @@ export async function _onGuildMemberUpdate(
   if (!after.user.bot && addedRoles.size) {
     for (const [setting, operation, handler] of [
       [SettingKeys.bot.roles.postulant, 'RECRUTEMENT_MEMBER_UPDATE', () => bot.recrutementManager?.onMember(after)],
-      [SettingKeys.bot.diplomatie.roleAmbassadeur, 'DIPLOMATIE_MEMBER_UPDATE', () => bot.diploManager?.createRequest(after)],
     ] as const) {
       try {
         const roleId = await settingsService.getString(setting);
@@ -256,6 +256,18 @@ export async function _onGuildMemberUpdate(
       } catch (err) {
         await botLogger.error({ op: operation, err, user: after.id });
       }
+    }
+  }
+
+  if (!after.user.bot && addedRoles.size) {
+    // Une demande par ambassade (FR / internationale) dont le rôle Ambassadeur vient d'être ajouté.
+    try {
+      for (const ambassade of await ambassadesForRoles(addedRoles.keys())) {
+        try { await bot.diploManager?.createRequest(after, ambassade); }
+        catch (err) { await botLogger.error({ op: 'DIPLOMATIE_MEMBER_UPDATE', err, user: after.id, ambassade }); }
+      }
+    } catch (err) {
+      await botLogger.error({ op: 'DIPLOMATIE_MEMBER_UPDATE', err, user: after.id });
     }
   }
 

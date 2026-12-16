@@ -23,6 +23,13 @@ export const SettingKeys = {
             categoryCorporations: 'bot.diplomatie.category_corporations',
             channel: 'bot.diplomatie.channel',
             channelDemande: 'bot.diplomatie.channel_demande',
+            /** Ambassade internationale : mêmes réglages que l'ambassade FR (clés ci-dessus), sauf le rôle de staff, commun. */
+            international: {
+                categoryCorporations: 'bot.diplomatie.international.category_corporations',
+                channel: 'bot.diplomatie.international.channel',
+                channelDemande: 'bot.diplomatie.international.channel_demande',
+                roleAmbassadeur: 'bot.diplomatie.international.role_ambassadeur',
+            },
             role: 'bot.diplomatie.role',
             roleAmbassadeur: 'bot.diplomatie.role_ambassadeur',
         },

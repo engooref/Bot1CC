@@ -1,4 +1,5 @@
 import { Entity, Enum, Index, ManyToOne, PrimaryKey, Property, type Rel } from '@mikro-orm/core';
+import { Ambassade } from '../../constants/Ambassade.js';
 import { DiplomatieCorporation } from './DiplomatieCorporation.js';
 
 export enum DiplomatieDemandeStatut {
@@ -23,6 +24,10 @@ export class DiplomatieDemande {
 
     @Property({ length: 20 })
     threadId!: string;
+
+    /** Ambassade FR (défaut, données antérieures) ou internationale. */
+    @Enum({ items: () => Ambassade, default: Ambassade.Fr })
+    ambassade: Ambassade = Ambassade.Fr;
 
     /** Renseignés après l’envoi de la notification et de ses boutons. */
     @Property({ length: 20, nullable: true })

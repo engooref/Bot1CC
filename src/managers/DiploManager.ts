@@ -12,10 +12,25 @@ import type { InteractionData } from '../types/interaction.js';
 import { JSONTypeComponent } from '../utils/Type.js';
 import DiploView, { DiploActions, type DiploContext } from '../view/DiploView.js';
 import { DiplomatieCorporation, DiplomatieDemande, DiplomatieDemandeStatut as Status } from '../entities/diplomatie/index.js';
+import { Ambassade, AMBASSADE_LABELS, AMBASSADE_SETTINGS } from '../constants/Ambassade.js';
 
 type DiploInteraction = ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
 type CorporationChoice = { id: number } | { name: string; channelId?: string };
 class DiploError extends Error {}
+
+/** Messages lus par le candidat : en anglais pour l'ambassade internationale. Les textes du staff restent en français. */
+const CANDIDATE_TEXTS: Record<Ambassade, { welcome: (id: string) => string; accepted: (channelId: string) => string; refused: string }> = {
+    [Ambassade.Fr]: {
+        welcome: id => `Bonjour <@${id}>, bienvenue dans ton fil privé de diplomatie. L’équipe diplomatique examinera ta demande ici.`,
+        accepted: channelId => `Votre demande est acceptée. Vous pouvez poursuivre les échanges dans <#${channelId}>.`,
+        refused: 'Votre demande de diplomatie a été refusée. Ce fil va être archivé.',
+    },
+    [Ambassade.International]: {
+        welcome: id => `Hello <@${id}>, welcome to your private diplomacy thread. The diplomatic team will review your request here.`,
+        accepted: channelId => `Your request has been accepted. You can continue the discussion in <#${channelId}>.`,
+        refused: 'Your diplomacy request has been declined. This thread will be archived.',
+    },
+};
 
 export class DiploManager {
     private readonly logger = getManagerLogger('DiploManager');
@@ -30,25 +45,27 @@ export class DiploManager {
         return task;
     }
 
-    public async createRequest(member: GuildMember): Promise<void> {
+    public async createRequest(member: GuildMember, ambassade: Ambassade = Ambassade.Fr): Promise<void> {
         await this.exclusive(async () => {
             const em = this.bot.db.getEm();
+            const keys = AMBASSADE_SETTINGS[ambassade];
+            const international = ambassade === Ambassade.International;
             let demande = await em.findOne(DiplomatieDemande, {
-                guildId: member.guild.id, applicantId: member.id, status: Status.Pending,
+                guildId: member.guild.id, applicantId: member.id, status: Status.Pending, ambassade,
             });
             const roleId = await this.diplomatRole();
-            const parent = await this.textChannel(await settingsService.getString(SettingKeys.bot.diplomatie.channelDemande));
-            const staff = await this.textChannel(await settingsService.getString(SettingKeys.bot.diplomatie.channel));
+            const parent = await this.textChannel(await settingsService.getString(keys.channelDemande));
+            const staff = await this.textChannel(await settingsService.getString(keys.channel));
             let thread = demande ? await member.guild.channels.fetch(demande.threadId) : null;
             if (!thread) {
                 thread = await parent.threads.create({
-                    name: `Diplomatie - ${member.displayName}`.slice(0, 100),
+                    name: `${international ? 'Diplomacy' : 'Diplomatie'} - ${member.displayName}`.slice(0, 100),
                     type: ChannelType.PrivateThread, autoArchiveDuration: 10080, invitable: false,
                     reason: `Demande de diplomatie de ${member.id}`,
                 });
                 if (demande) demande.threadId = thread.id;
                 else demande = em.create(DiplomatieDemande, {
-                    guildId: member.guild.id, applicantId: member.id, threadId: thread.id,
+                    guildId: member.guild.id, applicantId: member.id, threadId: thread.id, ambassade,
                     status: Status.Pending, requestedAt: new Date(),
                 });
                 try { await em.persistAndFlush(demande); }
@@ -57,7 +74,7 @@ export class DiploManager {
                     catch (cleanupError) { await this.logger.error({ err: cleanupError }, 'Suppression du fil orphelin impossible'); }
                     throw err;
                 }
-                await thread.send({ content: `Bonjour <@${member.id}>, bienvenue dans ton fil privé de diplomatie. L’équipe diplomatique examinera ta demande ici.`, allowedMentions: { users: [member.id] } });
+                await thread.send({ content: CANDIDATE_TEXTS[ambassade].welcome(member.id), allowedMentions: { users: [member.id] } });
             }
             if (!thread.isThread() || !demande) throw new DiploError('Le fil de demande est introuvable.');
             if (thread.archived) await thread.setArchived(false);
@@ -73,8 +90,9 @@ export class DiploManager {
                 ? await member.guild.channels.fetch(demande.notificationChannelId) : null;
             if (!notificationChannel) {
                 await staff.threads.fetchActive();
-                notificationChannel = staff.threads.cache.find(t => t.name === 'Demandes Diplomaties' && !t.archived)
-                    ?? await staff.threads.create({ name: 'Demandes Diplomaties', autoArchiveDuration: 10080 });
+                const followUp = international ? 'Demandes Diplomaties (internationale)' : 'Demandes Diplomaties';
+                notificationChannel = staff.threads.cache.find(t => t.name === followUp && !t.archived)
+                    ?? await staff.threads.create({ name: followUp, autoArchiveDuration: 10080 });
             }
             if (!notificationChannel.isThread() && notificationChannel.type !== ChannelType.GuildText) {
                 throw new DiploError('Le salon de suivi des demandes est invalide.');
@@ -83,7 +101,7 @@ export class DiploManager {
             const view = new DiploView(this.bot, { demandeId: demande.id, guildId: member.guild.id });
             const options = {
                 content: `<@&${roleId}>`, allowedMentions: { roles: [roleId] },
-                embeds: [new EmbedBuilder().setTitle('Demande de diplomatie').setColor(role!.hexColor)
+                embeds: [new EmbedBuilder().setTitle(`Demande de diplomatie (${AMBASSADE_LABELS[ambassade]})`).setColor(role!.hexColor)
                     .setDescription(`Nouvelle demande de <@${member.id}>.`)
                     .addFields({ name: 'Contacter le candidat', value: `[Ouvrir le fil](https://discord.com/channels/${member.guild.id}/${thread.id})` })
                     .setThumbnail(member.displayAvatarURL()).setTimestamp(demande.requestedAt)],
@@ -137,9 +155,9 @@ export class DiploManager {
                     const page = Number.isSafeInteger(data.page) ? Number(data.page) : 0;
                     context.page = Math.max(0, page + (interaction.customId === DiploActions.Next ? 1 : interaction.customId === DiploActions.Previous ? -1 : 0));
                     const em = this.bot.db.getEm();
-                    const total = await em.count(DiplomatieCorporation, { guildId: demande.guildId });
+                    const total = await em.count(DiplomatieCorporation, { guildId: demande.guildId, ambassade: demande.ambassade });
                     context.page = Math.min(context.page, Math.max(0, Math.ceil(total / 25) - 1));
-                    const corporations = await em.find(DiplomatieCorporation, { guildId: demande.guildId }, {
+                    const corporations = await em.find(DiplomatieCorporation, { guildId: demande.guildId, ambassade: demande.ambassade }, {
                         orderBy: { name: 'asc', id: 'asc' }, limit: 25, offset: context.page * 25,
                     });
                     await DiploView.corporations(this.bot, context, corporations, total).replyOrEditInteraction(interaction, {
@@ -150,7 +168,7 @@ export class DiploManager {
                 case DiploActions.Select: {
                     if (!interaction.isStringSelectMenu()) throw new DiploError('Sélection invalide.');
                     const corporation = await this.bot.db.getEm().findOne(DiplomatieCorporation, {
-                        id: this.positiveId(interaction.values[0]), guildId: demande.guildId,
+                        id: this.positiveId(interaction.values[0]), guildId: demande.guildId, ambassade: demande.ambassade,
                     });
                     if (!corporation) throw new DiploError('Corporation introuvable.');
                     context.corporationId = corporation.id;
@@ -222,7 +240,7 @@ export class DiploManager {
             let demande = await em.findOne(DiplomatieDemande, { guildId: this.bot.guild.id, threadId: data.threadId });
             if (!demande) {
                 demande = em.create(DiplomatieDemande, {
-                    guildId: this.bot.guild.id, applicantId: data.applicantId, threadId: data.threadId,
+                    guildId: this.bot.guild.id, applicantId: data.applicantId, threadId: data.threadId, ambassade: Ambassade.Fr,
                     notificationChannelId: interaction.channelId, notificationMessageId: interaction.message.id,
                     status: Status.Pending, requestedAt: new Date(interaction.message.createdTimestamp),
                 });
@@ -245,6 +263,14 @@ export class DiploManager {
         return channel;
     }
 
+    /** Un salon ne sert qu'à une corporation et jamais de salon de suivi ou de candidature (des deux ambassades). */
+    private async assertChannelAvailable(em: EntityManager, channelId: string): Promise<void> {
+        if (await em.findOne(DiplomatieCorporation, { channelId })) throw new DiploError('Ce salon est déjà associé à une corporation.');
+        const keys = Object.values(AMBASSADE_SETTINGS).flatMap(k => [k.channel, k.channelDemande]);
+        const reserved = await Promise.all(keys.map(key => settingsService.getString(key)));
+        if (reserved.includes(channelId)) throw new DiploError('Le salon de suivi ou de candidature ne peut pas devenir un salon de corporation.');
+    }
+
     private async lockedRequest(em: EntityManager, id: number): Promise<DiplomatieDemande> {
         const demande = await em.findOne(DiplomatieDemande, { id, guildId: this.bot.guild.id }, { lockMode: LockMode.PESSIMISTIC_WRITE });
         if (!demande) throw new DiploError('Demande introuvable.');
@@ -262,10 +288,13 @@ export class DiploManager {
                     await this.bot.guild.members.fetch({ user: demande.applicantId, force: true });
                     let corporation: DiplomatieCorporation | null;
                     if ('id' in choice) {
-                        corporation = await em.findOne(DiplomatieCorporation, { id: choice.id, guildId: demande.guildId });
+                        corporation = await em.findOne(DiplomatieCorporation, { id: choice.id, guildId: demande.guildId, ambassade: demande.ambassade });
                         if (!corporation) throw new DiploError('Corporation introuvable.');
                     } else {
                         corporation = await em.findOne(DiplomatieCorporation, { guildId: demande.guildId, name: choice.name });
+                        if (corporation && corporation.ambassade !== demande.ambassade) {
+                            throw new DiploError(`Cette corporation appartient à l’${AMBASSADE_LABELS[corporation.ambassade]}.`);
+                        }
                         if (corporation && choice.channelId && corporation.channelId !== choice.channelId) {
                             throw new DiploError('Ce nom de corporation est déjà associé à un autre salon.');
                         }
@@ -273,13 +302,12 @@ export class DiploManager {
                             let channel: TextChannel;
                             if (choice.channelId) {
                                 channel = await this.textChannel(choice.channelId);
-                                if (await em.findOne(DiplomatieCorporation, { channelId: channel.id })) throw new DiploError('Ce salon est déjà associé à une corporation.');
-                                const reserved = await Promise.all([SettingKeys.bot.diplomatie.channel, SettingKeys.bot.diplomatie.channelDemande].map(key => settingsService.getString(key)));
-                                if (reserved.includes(channel.id)) throw new DiploError('Le salon de suivi ou de candidature ne peut pas devenir un salon de corporation.');
+                                await this.assertChannelAvailable(em, channel.id);
                             } else {
-                                const categoryId = await settingsService.getString(SettingKeys.bot.diplomatie.categoryCorporations);
+                                const categoryKey = AMBASSADE_SETTINGS[demande.ambassade].categoryCorporations;
+                                const categoryId = await settingsService.getString(categoryKey);
                                 const category = categoryId ? await this.bot.guild.channels.fetch(categoryId) : null;
-                                if (category?.type !== ChannelType.GuildCategory) throw new DiploError('Configurez la catégorie des corporations : bot.diplomatie.category_corporations.');
+                                if (category?.type !== ChannelType.GuildCategory) throw new DiploError(`Configurez la catégorie des corporations : ${categoryKey}.`);
                                 const allow = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory];
                                 channel = await this.bot.guild.channels.create({
                                     name: `ambassade-${choice.name}`.slice(0, 100), type: ChannelType.GuildText, parent: category.id,
@@ -291,7 +319,7 @@ export class DiploManager {
                                 });
                                 undo.push(() => channel.delete('Annulation de la création de corporation après échec'));
                             }
-                            corporation = em.create(DiplomatieCorporation, { guildId: demande.guildId, name: choice.name, channelId: channel.id, createdAt: new Date() });
+                            corporation = em.create(DiplomatieCorporation, { guildId: demande.guildId, name: choice.name, channelId: channel.id, ambassade: demande.ambassade, createdAt: new Date() });
                             await em.persistAndFlush(corporation);
                         }
                     }
@@ -359,8 +387,8 @@ export class DiploManager {
                 if (thread.archived) await thread.setArchived(false);
                 await thread.send({
                     embeds: [new EmbedBuilder().setDescription(accepted
-                        ? `Votre demande est acceptée. Vous pouvez poursuivre les échanges dans <#${demande.corporation!.channelId}>.`
-                        : 'Votre demande de diplomatie a été refusée. Ce fil va être archivé.')
+                        ? CANDIDATE_TEXTS[demande.ambassade ?? Ambassade.Fr].accepted(demande.corporation!.channelId)
+                        : CANDIDATE_TEXTS[demande.ambassade ?? Ambassade.Fr].refused)
                         .setFooter({ text: marker })], allowedMentions: { parse: [] },
                 });
             }
@@ -378,7 +406,7 @@ export class DiploManager {
             const message = await channel.messages.fetch(demande.notificationMessageId);
             const options: import('discord.js').MessageEditOptions = {
                 content: '', components: [], allowedMentions: { parse: [] },
-                embeds: [new EmbedBuilder().setTitle(`Demande de diplomatie ${accepted ? 'acceptée' : 'refusée'}`)
+                embeds: [new EmbedBuilder().setTitle(`Demande de diplomatie ${accepted ? 'acceptée' : 'refusée'} (${AMBASSADE_LABELS[demande.ambassade ?? Ambassade.Fr]})`)
                     .setColor(accepted ? 0x57F287 : 0xED4245)
                     .setDescription(`Candidat : <@${demande.applicantId}>\nTraitée par : <@${demande.processedById}>${accepted ? `\nCorporation : ${demande.corporation!.name}\nSalon : <#${demande.corporation!.channelId}>` : ''}`)
                     .setTimestamp(demande.processedAt ?? new Date())],
