@@ -19,6 +19,7 @@ import { RefineryManager } from './managers/RefineryManager.js';
 import { UserManager } from './managers/UserManager.js';
 import { SafeMethod } from './exception/Safe.js';
 import { OperationModule } from './managers/OperationManager.js';
+import { MetierRoleManager } from './managers/MetierRoleManager.js';
 import { TicketManager } from './managers/TicketsManager.js';
 import { SlashCommandManager } from './utils/SlashCommandManager.js';
 import { ScreenManager } from './managers/ScreenManager.js';
@@ -42,6 +43,7 @@ export class BotManager extends Client {
   public eventManager!: EventManager;
   public userManager!: UserManager;
   public operationManager!: OperationModule;
+  public metierManager!: MetierRoleManager;
   public ticketManager!: TicketManager;
   public schedulerManager!: SchedulerManager;
   public slashCommandManager!: SlashCommandManager;

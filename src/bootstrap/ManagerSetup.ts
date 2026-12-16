@@ -6,6 +6,7 @@ import { botLogger } from '../logger.js';
 import { EventManager } from '../managers/EventManager.js';
 import { UserManager } from '../managers/UserManager.js';
 import { OperationModule } from '../managers/OperationManager.js';
+import { MetierRoleManager } from '../managers/MetierRoleManager.js';
 import { TicketManager } from '../managers/TicketsManager.js';
 import { ScreenManager } from '../managers/ScreenManager.js';
 import { DuelManager } from '../managers/DuelManager.js';
@@ -28,6 +29,9 @@ export async function createManagers(bot: BotManager): Promise<void> {
 
   bot.operationManager = new OperationModule(bot);
   await bot.operationManager.init();
+
+  bot.metierManager = new MetierRoleManager(bot);
+  await bot.metierManager.init();
 
   bot.ticketManager = new TicketManager(bot);
   await bot.ticketManager.init();

@@ -98,6 +98,7 @@ Pour ajouter une slash command : décrire la commande dans `commands/<domaine>Co
 | Recrutement | `managers/RecrutementManager.ts` | `docs/recrutement.md` |
 | Parrainage | `managers/ParrainageManager.ts` | `docs/parrainage.md` |
 | Diplomatie | `managers/DiploManager.ts` | `docs/diplomatie.md` |
+| Métiers (rôles par réactions) | `managers/MetierRoleManager.ts` | `docs/metiers.md` |
 | Événements, opérations | `managers/EventManager.ts`, `OperationManager.ts` | — |
 | Raffinerie | `managers/RefineryManager.ts` | — |
 | Réunions et transcription | `managers/MeetingManager.ts`, `services/` | — |
