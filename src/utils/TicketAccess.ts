@@ -21,3 +21,8 @@ export function mentionsToAdd(mentions: Collection<string, User>, authorId: stri
         .map(user => user.id)
         .slice(0, MAX_MENTIONS_PER_MESSAGE);
 }
+
+/** Types que les membres peuvent choisir à la création d'un ticket (les autres restent réservés au bot). */
+export function selectableTicketTypes<T extends { userSelectable?: boolean }>(types: T[]): T[] {
+    return types.filter(type => type.userSelectable !== false);
+}

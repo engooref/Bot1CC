@@ -10,7 +10,7 @@ import { ViewHandlers } from "../view/BaseView.js";
 import { Message, GuildMember } from "discord.js";
 import { settingsService } from "../services/SettingsService.js";
 import { SettingKeys } from "../constants/SettingKeys.js";
-import { isOtherArrival, mentionsToAdd, OTHER_TICKET_TYPE_NAME } from "../utils/TicketAccess.js";
+import { isOtherArrival, mentionsToAdd, OTHER_TICKET_TYPE_NAME, selectableTicketTypes } from "../utils/TicketAccess.js";
 
 const CATEGORY_NAME = "Assistance";
 
@@ -123,8 +123,18 @@ export class TicketManager {
         return creationChannel;
     }
 
+    /** Types proposés aux membres, relus en base à chaque fois : un changement sur le site s'applique sans redémarrer le bot. */
+    private async selectableTypes(): Promise<TicketType[]> {
+        return selectableTicketTypes(await this.em.fork().findAll(TicketType));
+    }
+
     public async sendForm(interaction: ButtonInteraction) {
-        const view = new TicketTypeSelectView(this.bot, this.types);
+        const types = await this.selectableTypes();
+        if (!types.length) {
+            await interaction.reply({ content: "Aucun type de ticket n'est disponible pour le moment.", flags: MessageFlags.Ephemeral });
+            return;
+        }
+        const view = new TicketTypeSelectView(this.bot, types);
         await view.replyOrEditInteraction(
             interaction,
             {
@@ -137,7 +147,13 @@ export class TicketManager {
     }
 
     public async createTickets(interaction: StringSelectMenuInteraction, data: any) {
-        const type = this.types.find(t => t.id == Number(interaction.values[0]))!;
+        // Menu resté affiché avant un changement des types sélectionnables : le type est revérifié.
+        const type = (await this.selectableTypes()).find(t => t.id == Number(interaction.values[0]));
+        if (!type) {
+            await interaction.update({ content: "Ce type de ticket n'est plus disponible.", components: [] });
+            await this.em.nativeDelete(InteractionContext, {messageId: interaction.message.id});
+            return;
+        }
         const { channel } = await this.openTicket(interaction.user.id, interaction.user.username, type);
 
         await interaction.update({ content: `Votre ticket a été créé dans <#${channel.id}>`, components: [] });
