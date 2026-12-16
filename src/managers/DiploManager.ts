@@ -494,9 +494,9 @@ export class DiploManager {
             const allowed = member.roles.cache.has(roleId) || member.id === process.env.ENGOO_ID
                 || interaction.memberPermissions?.has(PermissionFlagsBits.Administrator);
             if (!allowed) throw new DiploError('Cette commande est réservée au staff diplomatique.');
-            const ambassade = this.parseAmbassade(interaction.options.getString('ambassade', true));
             switch (interaction.options.getSubcommand()) {
                 case 'importer': {
+                    const ambassade = this.parseAmbassade(interaction.options.getString('ambassade', true));
                     const name = (interaction.options.getString('nom', true) ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
                     if (!name || name.length > 100) throw new DiploError('Le nom doit contenir entre 1 et 100 caractères.');
                     const role = interaction.options.getRole('role', false);
@@ -504,9 +504,18 @@ export class DiploManager {
                     await interaction.editReply({ content: summary, allowedMentions: { parse: [] } });
                     return;
                 }
-                case 'ambassade':
-                    await interaction.editReply({ embeds: [await this.ambassadeCard(ambassade)], allowedMentions: { parse: [] } });
+                case 'ambassade': {
+                    const card = await this.corporationCard(interaction.channelId);
+                    if (!card) {
+                        await interaction.editReply({
+                            content: 'Ce salon n’est pas enregistré comme corporation d’une ambassade. Lancez `/diplomacy importer` dans ce salon pour l’ajouter.',
+                            embeds: [], allowedMentions: { parse: [] },
+                        });
+                        return;
+                    }
+                    await interaction.editReply({ content: '', embeds: [card], allowedMentions: { parse: [] } });
                     return;
+                }
                 default: throw new DiploError('Sous-commande inconnue.');
             }
         } catch (err) {
@@ -605,43 +614,32 @@ export class DiploManager {
         return lines.join('\n');
     }
 
-    /** Carte d’une ambassade : corporations et représentants, demandes en attente, décisions passées. */
-    public async ambassadeCard(ambassade: Ambassade): Promise<EmbedBuilder> {
+    /**
+     * Fiche enregistrée en base de la corporation dont le salon est `channelId` (ambassade, salon, représentants).
+     * Retourne `null` si ce salon n'est inscrit dans aucune ambassade.
+     */
+    public async corporationCard(channelId: string): Promise<EmbedBuilder | null> {
         const em = this.bot.db.getEm();
         const guildId = this.bot.guild.id;
-        const corporations = await em.find(DiplomatieCorporation, { guildId, ambassade }, { orderBy: { name: 'asc', id: 'asc' } });
-        const demandes = await em.find(DiplomatieDemande, { guildId, ambassade }, { orderBy: { requestedAt: 'asc', id: 'asc' } });
-        const representatives = new Map<number, string[]>();
+        const corporation = await em.findOne(DiplomatieCorporation, { guildId, channelId });
+        if (!corporation) return null;
+        const demandes = await em.find(DiplomatieDemande, { guildId, corporation, status: Status.Accepted }, { orderBy: { processedAt: 'asc', id: 'asc' } });
+        const seen = new Set<string>();
+        const lines: string[] = [];
         for (const d of demandes) {
-            if (d.status !== Status.Accepted || !d.corporation) continue;
-            const ids = representatives.get(d.corporation.id) ?? [];
-            if (!ids.includes(d.applicantId)) ids.push(d.applicantId);
-            representatives.set(d.corporation.id, ids);
+            if (seen.has(d.applicantId)) continue;
+            seen.add(d.applicantId);
+            lines.push(`<@${d.applicantId}>${d.processedAt ? ` · depuis le ${d.processedAt.toLocaleDateString('fr-FR')}` : ''}`);
         }
-        const pending = demandes.filter(d => d.status === Status.Pending);
-        const count = (status: Status) => demandes.filter(d => d.status === status).length;
-        const corporationLines = corporations.map(c => {
-            const ids = representatives.get(c.id) ?? [];
-            return `**${c.name}** · <#${c.channelId}> · ${ids.length ? ids.map(id => `<@${id}>`).join(' ') : 'aucun représentant inscrit'}`;
-        });
-        const clip = (lines: string[], max: number) => {
-            let out = '';
-            for (const [i, line] of lines.entries()) {
-                const rest = `\n… et ${lines.length - i} autre(s)`;
-                if ((out + line + '\n').length + rest.length > max) return out + rest.trim();
-                out += line + '\n';
-            }
-            return out.trim();
-        };
+        let representatives = '';
+        for (const [i, line] of lines.entries()) {
+            const rest = `\n… et ${lines.length - i} autre(s)`;
+            if ((representatives + line + '\n').length + rest.length > 1000) { representatives += rest.trim(); break; }
+            representatives += line + '\n';
+        }
         return new EmbedBuilder()
-            .setTitle(`Carte de l’${AMBASSADE_LABELS[ambassade]}`)
-            .setDescription(corporationLines.length ? clip(corporationLines, 4000) : 'Aucune corporation inscrite.')
-            .addFields(
-                { name: `Demandes en attente (${pending.length})`, value: pending.length
-                    ? clip(pending.map(d => `<@${d.applicantId}> · [fil](https://discord.com/channels/${guildId}/${d.threadId}) · ${d.requestedAt.toLocaleDateString('fr-FR')}`), 1000)
-                    : 'Aucune.' },
-                { name: 'Bilan', value: `${corporations.length} corporation(s) · ${count(Status.Accepted)} acceptée(s) · ${count(Status.Refused)} refusée(s)` },
-            )
-            .setTimestamp(new Date());
+            .setTitle(corporation.name.slice(0, 256))
+            .setDescription(`Ambassade : **${AMBASSADE_LABELS[corporation.ambassade]}**\nSalon : <#${corporation.channelId}>\nInscrite le ${corporation.createdAt.toLocaleDateString('fr-FR')}`)
+            .addFields({ name: `Représentants (${lines.length})`, value: representatives.trim() || 'Aucun représentant inscrit.' });
     }
 }

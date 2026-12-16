@@ -35,19 +35,8 @@
       {
         "type": "SUB_COMMAND",
         "name": "ambassade",
-        "description": "Affiche la carte d'une ambassade (visible par vous seul)",
-        "options": [
-          {
-            "type": "STRING",
-            "name": "ambassade",
-            "description": "Ambassade à afficher",
-            "required": true,
-            "choices": [
-              { "name": "Ambassade FR", "value": "fr" },
-              { "name": "Ambassade internationale", "value": "international" }
-            ]
-          }
-        ]
+        "description": "Affiche la fiche enregistrée de la corporation de ce salon (visible par vous seul)",
+        "options": []
       }
     ],
     "handler": "diplomacyHandler"

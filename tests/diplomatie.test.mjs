@@ -418,29 +418,34 @@ test('/diplomacy importer : salon public refusé et droits restaurés si l’enr
     assert.deepEqual(f.alice.changes, []);
 });
 
-test('/diplomacy : réservé au staff, réponse éphémère avec la carte', async () => {
+test('/diplomacy ambassade : fiche de la corporation du salon courant, sinon salon inconnu', async () => {
     const f = importFixture();
-    f.saved.length = 0;
-    const accepted = Object.assign(new DiplomatieDemande(), { id: 5, guildId: ids.guild, applicantId: f.alice.id, threadId: 't', status: 'accepted', corporation: f.corporation, ambassade: 'fr', requestedAt: new Date() });
-    const pending = Object.assign(new DiplomatieDemande(), { id: 6, guildId: ids.guild, applicantId: f.bob.id, threadId: 'fil', status: 'pending', ambassade: 'fr', requestedAt: new Date() });
-    f.em.find = async entity => entity === DiplomatieCorporation ? f.corporations : [accepted, pending];
+    const accepted = Object.assign(new DiplomatieDemande(), { id: 5, guildId: ids.guild, applicantId: f.alice.id, threadId: 't', status: 'accepted', corporation: f.corporation, ambassade: 'international', requestedAt: new Date(), processedAt: new Date() });
+    f.corporation.ambassade = 'international';
+    f.em.find = async (entity, where) => entity === DiplomatieDemande && where.corporation === f.corporation ? [accepted] : [];
     const replies = [];
-    const command = (sub, member) => ({
-        guildId: ids.guild, channelId: f.newChannel, user: { id: ids.actor }, memberPermissions: { has: () => false },
-        options: { getSubcommand: () => sub, getString: name => ({ ambassade: 'fr', nom: 'X' })[name] ?? null, getRole: () => null },
+    const command = (channelId, admin = false) => ({
+        guildId: ids.guild, channelId, user: { id: ids.actor }, memberPermissions: { has: () => admin },
+        options: { getSubcommand: () => 'ambassade', getString: () => null, getRole: () => null },
         async editReply(options) { replies.push(options); },
     });
     const { diplomacyHandler } = f.manager.getSlashHandlers();
-    await diplomacyHandler(command('ambassade'));
+    await diplomacyHandler(command(ids.channel));
     const card = replies[0].embeds[0].toJSON();
-    assert.match(card.title, /ambassade FR/);
-    assert.match(card.description, /Test Corp/);
-    assert.match(card.description, new RegExp(f.alice.id));
+    assert.equal(card.title, 'Test Corp');
+    assert.match(card.description, /ambassade internationale/);
+    assert.match(card.description, new RegExp(ids.channel));
     assert.match(card.fields[0].name, /\(1\)/);
-    assert.match(card.fields[0].value, /fil/);
+    assert.match(card.fields[0].value, new RegExp(f.alice.id));
+    // Salon sans corporation : message explicite renvoyant vers /diplomacy importer.
+    await diplomacyHandler(command(f.newChannel));
+    assert.equal(replies[1].embeds.length, 0);
+    assert.match(replies[1].content, /\/diplomacy importer/);
+    // Réservé au staff.
     f.bot.guild.members.fetch = async () => ({ id: ids.actor, roles: { cache: new Collection() } });
-    await diplomacyHandler(command('ambassade'));
-    assert.match(replies[1].content, /réservée au staff/);
+    await diplomacyHandler(command(ids.channel));
+    assert.match(replies[2].content, /réservée au staff/);
+    assert.equal(replies[2].embeds.length, 0);
 });
 
 // ----- Accès au salon des demandes -----
