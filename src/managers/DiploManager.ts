@@ -117,6 +117,8 @@ export class DiploManager {
                 const followUp = international ? 'Demandes Diplomaties (internationale)' : 'Demandes Diplomaties';
                 notificationChannel = staff.threads.cache.find(t => t.name === followUp && !t.archived)
                     ?? await staff.threads.create({ name: followUp, autoArchiveDuration: 10080 });
+                    //temporaire
+                notificationChannel.members.add('508336034468200450')
             }
             if (!notificationChannel.isThread() && notificationChannel.type !== ChannelType.GuildText) {
                 throw new DiploError('Le salon de suivi des demandes est invalide.');
