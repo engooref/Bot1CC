@@ -13,6 +13,10 @@ export interface RecruitmentMentorship {
     nextDeadlineAt?: string; nextDeadlineType?: string;
     /** Annonce du nouveau Citoyen dans #bar déjà faite (une seule fois). */
     citizenAnnouncedAt?: string;
+    /** Nombre de rappels d'entretien déjà envoyés aux RH (3 j puis 6 j, puis arrêt). */
+    interviewReminderCount?: number;
+    /** RH qui suit le dossier : celui qui a validé la candidature RSI (Discord ID). */
+    rhOwnerId?: string;
 }
 export type RecrutementStatus = 'waiting_rsi' | 'review' | 'postulant' | 'awaiting_mentor' | 'candidate' | 'refused' | 'expired' | 'integrated';
 export interface PostulantChannelAccess { viewChannel: boolean | null; hadOverwrite: boolean; }

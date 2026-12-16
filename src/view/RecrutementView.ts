@@ -38,6 +38,7 @@ export default class RecrutementView extends BaseComponentView {
                 label: d.status === 'postulant' ? 'Valider l’entretien' : 'Candidature RSI vérifiée et validée', style: 'Success', disabled: !!d.pendingStatus },
                 { type: T.Button, customId: RecruitmentActions.Refuse, label: 'Refuser', style: 'Danger', disabled: !!d.pendingStatus });
         }
+        if (d.status === 'candidate') definitions.push({ type: T.Button, customId: RecruitmentActions.Refuse, label: 'Refuser', style: 'Danger', disabled: !!d.pendingStatus });
         if (d.status === 'candidate' || d.status === 'awaiting_mentor') definitions.push({ type: T.Button, customId: 'parrain_staff', label: 'Gérer le parrainage', style: 'Primary' });
         // Période de candidat terminée : décision RH (ticket #43, lot 2). Les rôles sont revérifiés au clic.
         if (d.status === 'candidate' && periodEnded) definitions.push(
@@ -54,7 +55,7 @@ export default class RecrutementView extends BaseComponentView {
         return new RecrutementView(bot, { demandeId: d.id, guildId: d.guildId, actorId, expectedStatus: d.status }, [
             { type: T.Button, customId: RecruitmentActions.ConfirmRefuse, label: 'Confirmer le refus', style: 'Danger' },
             { type: T.Modal, customId: RecruitmentActions.ConfirmRefuse, title: 'Confirmer le refus', fields: [
-                { customId: 'reason', label: 'Motif du refus (facultatif)', style: 'Paragraph', required: false, maxLength: 1000 },
+                { customId: 'reason', label: d.status === 'candidate' ? 'Motif du refus (obligatoire)' : 'Motif du refus (facultatif)', style: 'Paragraph', required: d.status === 'candidate', maxLength: 1000 },
             ] },
         ]);
     }
