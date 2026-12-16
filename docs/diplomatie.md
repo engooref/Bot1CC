@@ -1,18 +1,22 @@
 # Diplomatie
 
-L’ajout du rôle ambassadeur ouvre une demande persistée dans `diplomatie_demande`, un fil privé avec le candidat et les diplomates, puis une notification avec boutons dans le fil de suivi. Une demande en attente déjà présente est réutilisée dans ce processus, y compris après redémarrage. Les notifications du premier squelette contenant le candidat et le fil sont converties lors de leur première utilisation.
+Le serveur a **deux ambassades**, l’ambassade **FR** et l’ambassade **internationale**. Elles suivent le même parcours, avec chacune leur rôle Ambassadeur, leurs salons et leur catégorie de corporations. Le rôle du staff diplomatique est commun. Chaque demande et chaque corporation appartient à une seule ambassade : à l’acceptation, seules les corporations de l’ambassade de la demande sont proposées, et un nom ou un salon déjà pris par l’autre ambassade est refusé. Les messages lus par le candidat (fil, résultat) sont en anglais pour l’ambassade internationale ; ceux du staff restent en français.
+
+L’ajout d’un rôle Ambassadeur (FR ou International) ouvre une demande persistée dans `diplomatie_demande`, un fil privé avec le candidat et les diplomates, puis une notification avec boutons dans le fil de suivi. Une demande en attente déjà présente est réutilisée dans ce processus, y compris après redémarrage. Les notifications du premier squelette contenant le candidat et le fil sont converties lors de leur première utilisation.
 
 ## Configuration
 
 Les paramètres sont fournis par le service de settings existant :
 
-| Clé | Valeur |
-| --- | --- |
-| `bot.diplomatie.role_ambassadeur` | Rôle déclenchant la candidature |
-| `bot.diplomatie.role` | Rôle autorisé à examiner et traiter les demandes |
-| `bot.diplomatie.channel_demande` | Salon textuel accueillant les fils privés de candidature |
-| `bot.diplomatie.channel` | Salon textuel accueillant le fil de suivi des demandes |
-| `bot.diplomatie.category_corporations` | **Nouveau** : catégorie où créer les salons de corporation |
+| Ambassade FR | Ambassade internationale | Valeur |
+| --- | --- | --- |
+| `bot.diplomatie.role_ambassadeur` | `bot.diplomatie.international.role_ambassadeur` | Rôle déclenchant la candidature (donné par l’onboarding) |
+| `bot.diplomatie.role` | (commun) | Rôle autorisé à examiner et traiter les demandes des deux ambassades |
+| `bot.diplomatie.channel_demande` | `bot.diplomatie.international.channel_demande` | Salon textuel accueillant les fils privés de candidature |
+| `bot.diplomatie.channel` | `bot.diplomatie.international.channel` | Salon textuel accueillant le fil de suivi des demandes |
+| `bot.diplomatie.category_corporations` | `bot.diplomatie.international.category_corporations` | Catégorie où créer les salons de corporation |
+
+Une ambassade dont le rôle Ambassadeur n’est pas configuré est ignorée. Les salons de suivi et de candidature des deux ambassades ne peuvent jamais devenir des salons de corporation.
 
 Le bot doit pouvoir voir les salons, écrire, lire l’historique, créer et gérer les fils, créer les salons et gérer leurs permissions. Les représentants reçoivent individuellement Voir le salon, Envoyer des messages et Voir les anciens messages. Les nouveaux salons sont privés, avec accès pour le bot et le rôle diplomate. Les administrateurs Discord conservent leurs accès habituels.
 
@@ -30,8 +34,8 @@ Les décisions sont protégées par un verrou SQL sur la demande. Une erreur d�
 
 ## Mise en service et vérification
 
-Appliquer la migration `Migration20260912000000` qui crée `diplomatie_corporation` et `diplomatie_demande` avant d’activer le parcours. Elle n’est pas appliquée automatiquement par ce changement. Le chemin des migrations compilées est `dist/src/migrations`, conformément à la sortie de TypeScript.
+Appliquer la migration `Migration20261216120000` (colonne `ambassade`, valeur `fr` pour les demandes et corporations existantes), puis renseigner les réglages de l’ambassade internationale. Pour une base neuve, appliquer d’abord la migration `Migration20260912000000` qui crée `diplomatie_corporation` et `diplomatie_demande` avant d’activer le parcours. Elle n’est pas appliquée automatiquement par ce changement. Le chemin des migrations compilées est `dist/src/migrations`, conformément à la sortie de TypeScript.
 
 Lancer `npm run test:diplomatie` pour compiler et exécuter les tests avec Discord et la base simulés. Ils couvrent les autorisations, la sélection, la création et l’association de salons, les décisions concurrentes, les erreurs d’accès ou de commit et la reprise de clôture.
 
-Vérification sur un serveur de test : attribuer le rôle ambassadeur, accepter une première demande en créant une corporation, accepter un second représentant dans cette corporation, puis vérifier un refus et les permissions avec un compte sans rôle diplomate. Vérifier aussi une corporation existante importée et une reprise après redémarrage.
+Vérification sur un serveur de test : attribuer le rôle Ambassadeur FR puis, avec un autre compte, le rôle Ambassadeur International (fil et suivi dans les salons de l’internationale, message en anglais), accepter une première demande en créant une corporation, accepter un second représentant dans cette corporation, puis vérifier un refus et les permissions avec un compte sans rôle diplomate. Vérifier aussi une corporation existante importée et une reprise après redémarrage.

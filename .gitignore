@@ -12,3 +12,5 @@ src/migrations/*
 !src/migrations/Migration20260912000000.ts
 # Sauvegarde des accès Postulant avant entretien.
 !src/migrations/Migration20260917190000.ts
+# Deux ambassades (FR / internationale) : colonne ambassade.
+!src/migrations/Migration20261216120000.ts

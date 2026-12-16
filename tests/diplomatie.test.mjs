@@ -12,10 +12,15 @@ const { settingsService } = await import('../dist/src/services/SettingsService.j
 const { default: DiploView, DiploActions } = await import('../dist/src/view/DiploView.js');
 const { DiplomatieDemande, DiplomatieCorporation } = await import('../dist/src/entities/diplomatie/index.js');
 const ids = { guild: '100000000000000001', role: '100000000000000002', applicant: '100000000000000003', actor: '100000000000000004', bot: '100000000000000005', channel: '100000000000000006', category: '100000000000000007' };
+const intl = { category: '100000000000000008', role: '100000000000000009', ambassadeur: '100000000000000010' };
 settingsService.getString = async key => ({
     'bot.diplomatie.role': ids.role,
     'bot.diplomatie.category_corporations': ids.category,
+    'bot.diplomatie.role_ambassadeur': ids.role + '-fr',
+    'bot.diplomatie.international.role_ambassadeur': intl.ambassadeur,
+    'bot.diplomatie.international.category_corporations': intl.category,
 }[key] ?? '');
+const { ambassadesForRoles } = await import('../dist/src/utils/AmbassadeRoles.js');
 
 function fixture({ publicChannel = false, failGrant = false, failCommit = false, authorized = true } = {}) {
     const operations = [];
@@ -296,4 +301,38 @@ test('soumission du formulaire : création et acceptation raccordées', async ()
     assert.equal(f.request.status, 'accepted');
     assert.equal(f.request.corporation.name, 'Nouvelle Corporation');
     assert.match(i.replies[0], /Demande acceptée/);
+});
+
+test('ambassades : le rôle ajouté désigne l’ambassade, une ambassade non configurée est ignorée', async () => {
+    assert.deepEqual(await ambassadesForRoles([intl.ambassadeur]), ['international']);
+    assert.deepEqual(await ambassadesForRoles([ids.role + '-fr', 'autre']), ['fr']);
+    assert.deepEqual(await ambassadesForRoles(['autre']), []);
+    assert.deepEqual(await ambassadesForRoles(['']), []);
+});
+
+test('ambassade internationale : salon créé dans sa catégorie et corporation rattachée', async () => {
+    const f = fixture();
+    f.request.ambassade = 'international';
+    f.channels.set(intl.category, { id: intl.category, type: ChannelType.GuildCategory });
+    const result = await f.manager.acceptDiplomacy(1, ids.actor, { name: 'International Corp' });
+    const options = f.operations.find(op => op[0] === 'create-channel')[1];
+    assert.equal(options.parent, intl.category);
+    assert.equal(result.corporation.ambassade, 'international');
+    assert.equal(result.status, 'accepted');
+});
+
+test('ambassades : une corporation de l’autre ambassade ne peut pas être choisie', async () => {
+    const byId = fixture();
+    byId.request.ambassade = 'international';
+    await assert.rejects(byId.manager.acceptDiplomacy(1, ids.actor, { id: 2 }), /Corporation introuvable/);
+    assert.equal(byId.request.status, 'pending');
+    const byName = fixture();
+    byName.request.ambassade = 'international';
+    await assert.rejects(byName.manager.acceptDiplomacy(1, ids.actor, { name: 'Test Corp' }), /ambassade FR/);
+    assert.equal(byName.operations.filter(op => op[0] === 'grant').length, 0);
+});
+
+test('ambassades : données existantes rattachées à l’ambassade FR par défaut', () => {
+    assert.equal(new DiplomatieDemande().ambassade, 'fr');
+    assert.equal(new DiplomatieCorporation().ambassade, 'fr');
 });

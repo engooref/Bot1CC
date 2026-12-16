@@ -56,7 +56,7 @@ function fixture({ types = [], tickets = [], motifRoles = [], settings = {} } = 
 }
 
 const autre = Object.assign(new TicketType('Autre', 0n), { id: 3, roleAuth: 'rh' });
-const settings = { 'bot.roles.postulant': 'postulant', 'bot.diplomatie.role_ambassadeur': 'ambassadeur', 'bot.roles.ami': 'ami' };
+const settings = { 'bot.roles.postulant': 'postulant', 'bot.diplomatie.role_ambassadeur': 'ambassadeur', 'bot.diplomatie.international.role_ambassadeur': 'ambassadeur-intl', 'bot.roles.ami': 'ami' };
 
 test('Autre : un ticket est ouvert pour un arrivant sans motif, une seule fois', async () => {
     const f = fixture({ types: [autre], settings });
@@ -74,7 +74,7 @@ test('Autre : un ticket est ouvert pour un arrivant sans motif, une seule fois',
 });
 
 test('Autre : aucun ticket avec un rôle de motif, sans type « Autre » ou pour un bot', async () => {
-    for (const role of ['postulant', 'ambassadeur', 'ami']) {
+    for (const role of ['postulant', 'ambassadeur', 'ambassadeur-intl', 'ami']) {
         const f = fixture({ types: [autre], settings, motifRoles: [role] });
         await f.manager.onOnboardingCompleted(f.member, 0);
         assert.equal(f.created.length, 0, role);

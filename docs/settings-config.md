@@ -27,6 +27,10 @@ Les sept clés suivantes ont été ajoutées dans les fichiers appropriés. Elle
 | `bot.diplomatie.channel` | `entity` / `discord_channel` (salon staff) | `site_channels.json` |
 | `bot.diplomatie.channel_demande` | `entity` / `discord_channel` (salon des demandes) | `site_channels.json` |
 | `bot.diplomatie.category_corporations` | `entity` / `discord_category` | `bot_discord.json`, groupe diplomatie |
+| `bot.diplomatie.international.role_ambassadeur` | `entity` / `discord_role` | `site_roles.json`, groupe rôles du bot |
+| `bot.diplomatie.international.channel` | `entity` / `discord_channel` (salon staff, ambassade internationale) | `site_channels.json` |
+| `bot.diplomatie.international.channel_demande` | `entity` / `discord_channel` (salon des demandes, ambassade internationale) | `site_channels.json` |
+| `bot.diplomatie.international.category_corporations` | `entity` / `discord_category` | `bot_discord.json`, groupe diplomatie |
 
 ## Valeurs à renseigner
 

@@ -7,7 +7,7 @@ export const OTHER_TICKET_TYPE_NAME = 'autre';
 export const MAX_MENTIONS_PER_MESSAGE = 10;
 
 /**
- * « Autre » = onboarding terminé et aucun des rôles de motif (Postulant, Ambassadeur, Ami). Un rôle de motif non configuré (vide) est ignoré.
+ * « Autre » = onboarding terminé et aucun des rôles de motif (Postulant, Ambassadeur FR ou International, Ami). Un rôle de motif non configuré (vide) est ignoré.
  */
 export function isOtherArrival(memberRoleIds: Iterable<string>, motifRoleIds: Array<string | null | undefined>): boolean {
     const held = new Set(memberRoleIds);
