@@ -40,3 +40,15 @@ export function canDecideAmi(roleIds: Iterable<string>, roleAuth: string | null 
 export function selectableTicketTypes<T extends { userSelectable?: boolean }>(types: T[]): T[] {
     return types.filter(type => type.userSelectable !== false);
 }
+
+/** Types ouverts par le bot sans demande du membre : le membre ne peut pas les clôturer. */
+const AUTOMATIC_TICKET_TYPE_NAMES = [AMI_TICKET_TYPE_NAME, OTHER_TICKET_TYPE_NAME];
+
+export function isAutomaticTicketType(typeName: string | null | undefined): boolean {
+    return AUTOMATIC_TICKET_TYPE_NAMES.includes((typeName ?? '').trim().toLowerCase());
+}
+
+/** Clôture : libre pour un ticket demandé par le membre ; pour un ticket automatique, réservée au rôle d'accès du type (RH) et aux administrateurs (EM). */
+export function canCloseTicket(typeName: string | null | undefined, roleIds: Iterable<string>, roleAuth: string | null | undefined, isAdministrator: boolean): boolean {
+    return !isAutomaticTicketType(typeName) || canDecideAmi(roleIds, roleAuth, isAdministrator);
+}

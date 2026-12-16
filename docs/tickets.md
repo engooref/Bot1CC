@@ -21,7 +21,7 @@ Discord ne permet à l'onboarding que de donner des rôles. Un arrivant qui a ch
 | `SettingKeys.bot.diplomatie.international.roleAmbassadeur` | `bot.diplomatie.international.role_ambassadeur` | motif Ambassadeur international |
 | `SettingKeys.bot.roles.ami` | `bot.roles.ami` | motif Ami (un paramètre vide est ignoré) |
 
-Le ticket a le type dont le **nom est « Autre »** (casse ignorée) : son rôle d'accès (par exemple RH) le voit, avec les administrateurs. **Sans type « Autre » dans `ticket_type`, rien n'est créé** : la fonction est désactivée tant que la ligne n'existe pas. Un seul ticket « Autre » ouvert par membre.
+Le ticket a le type dont le **nom est « Autre »** (casse ignorée) : son rôle d'accès (par exemple RH) le voit, avec les administrateurs. **Sans type « Autre » dans `ticket_type`, rien n'est créé** : la fonction est désactivée tant que la ligne n'existe pas. Un seul ticket « Autre » ouvert par membre. Le membre ne peut pas clôturer ce ticket (ni le ticket « Ami ») : le bouton Clôturer est réservé au rôle d'accès du type (RH) et aux administrateurs (EM). Les tickets demandés par le membre restent clôturables par lui.
 
 Non vérifié en conditions réelles : l'ordre dans lequel Discord pose le drapeau et les rôles de l'onboarding. Le délai de 10 secondes est une précaution, à confirmer lors d'un vrai passage d'onboarding.
 

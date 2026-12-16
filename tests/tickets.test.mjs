@@ -277,3 +277,51 @@ test('Autre : le ticket garde le bouton Clôturer (seul moyen de le fermer)', as
     const labels = f.calls.filter(c => c[0] === 'send')[0][1].components.flatMap(row => row.components.map(c => c.data.label));
     assert.deepEqual(labels, ['Clôturer']);
 });
+
+// --- Clôture des tickets automatiques ---
+const { isAutomaticTicketType, canCloseTicket } = await import('../dist/src/utils/TicketAccess.js');
+
+test('clôture : un ticket automatique (Autre, Ami) est réservé au rôle RH et aux administrateurs, les autres sont libres', () => {
+    assert.equal(isAutomaticTicketType(' Autre '), true);
+    assert.equal(isAutomaticTicketType('ami'), true);
+    assert.equal(isAutomaticTicketType('Support'), false);
+    assert.equal(canCloseTicket('Support', [], 'rh', false), true);
+    assert.equal(canCloseTicket('Autre', ['x'], 'rh', false), false);
+    assert.equal(canCloseTicket('Autre', ['rh'], 'rh', false), true);
+    assert.equal(canCloseTicket('Ami', ['x'], 'rh', true), true);
+});
+
+function closeInteraction(userId) {
+    const replies = [], modals = [];
+    return { replies, modals, interaction: {
+        user: { id: userId }, message: { id: 'm1' }, channelId: 'chan', replied: false, deferred: false,
+        isRepliable: () => true, async reply(o) { replies.push(o); }, async showModal(m) { modals.push(m); },
+    } };
+}
+
+test('clôture : le membre ne peut pas clôturer son ticket Autre, un RH le peut', async () => {
+    const f = fixture({ types: [autre], settings });
+    const ticket = { id: 1, type: autre, channelId: 'chan', userId: 'alice' };
+    f.member.permissions = { has: () => false };
+    f.manager.em.findOne = async () => ticket;
+    const denied = closeInteraction('alice');
+    await f.manager.closeForm(denied.interaction, { id: 1 });
+    assert.equal(denied.modals.length, 0);
+    assert.match(denied.replies[0].content, /seuls les RH et les administrateurs/);
+
+    f.member.roles.cache.set('rh', { id: 'rh' });
+    const allowed = closeInteraction('alice');
+    await f.manager.closeForm(allowed.interaction, { id: 1 });
+    assert.equal(allowed.modals.length, 1);
+    assert.equal(allowed.replies.length, 0);
+});
+
+test('clôture : le membre garde la main sur un ticket qu\'il a demandé', async () => {
+    const support = Object.assign(new TicketType('Support', 0n), { id: 9, roleAuth: 'rh' });
+    const f = fixture({ types: [support], settings });
+    f.member.permissions = { has: () => false };
+    f.manager.em.findOne = async () => ({ id: 2, type: support, channelId: 'chan', userId: 'alice' });
+    const c = closeInteraction('alice');
+    await f.manager.closeForm(c.interaction, { id: 2 });
+    assert.equal(c.modals.length, 1);
+});
