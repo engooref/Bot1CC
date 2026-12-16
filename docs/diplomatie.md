@@ -4,6 +4,12 @@ Le serveur a **deux ambassades**, l’ambassade **FR** et l’ambassade **intern
 
 L’ajout d’un rôle Ambassadeur (FR ou International) ouvre une demande persistée dans `diplomatie_demande`, un fil privé avec le candidat et les diplomates, puis une notification avec boutons dans le fil de suivi. Une demande en attente déjà présente est réutilisée dans ce processus, y compris après redémarrage. Les notifications du premier squelette contenant le candidat et le fil sont converties lors de leur première utilisation.
 
+## Accès du candidat au salon des demandes
+
+Quand un rôle Ambassadeur est donné à un membre qui n’a encore aucun salon de corporation dans cette ambassade (ni demande acceptée, ni accès personnel à un salon de la catégorie des corporations), le bot lui ouvre le salon des demandes de l’ambassade et crée son fil privé. Le membre y voit le salon et y retrouve son fil, mais il ne peut ni y écrire ni y créer de fil : il ne parle que dans son fil privé. Cet accès est retiré dès que la demande est traitée (acceptée ou refusée). Un membre qui a déjà un salon de corporation dans l’ambassade n’ouvre pas de nouvelle demande. Les membres du staff diplomatique ne sont pas restreints.
+
+Le bot doit pouvoir gérer les permissions du salon des demandes.
+
 ## Configuration
 
 Les paramètres sont fournis par le service de settings existant :
@@ -47,4 +53,4 @@ Appliquer la migration `Migration20261216120000` (colonne `ambassade`, valeur `f
 
 Lancer `npm run test:diplomatie` pour compiler et exécuter les tests avec Discord et la base simulés. Ils couvrent les autorisations, la sélection, la création et l’association de salons, les décisions concurrentes, les erreurs d’accès ou de commit et la reprise de clôture.
 
-Vérification sur un serveur de test : attribuer le rôle Ambassadeur FR puis, avec un autre compte, le rôle Ambassadeur International (fil et suivi dans les salons de l’internationale, message en anglais), accepter une première demande en créant une corporation, accepter un second représentant dans cette corporation, puis vérifier un refus et les permissions avec un compte sans rôle diplomate. Vérifier aussi une corporation existante importée et une reprise après redémarrage.
+Vérification sur un serveur de test : attribuer le rôle Ambassadeur FR puis, avec un autre compte, le rôle Ambassadeur International (fil et suivi dans les salons de l’internationale, message en anglais), accepter une première demande en créant une corporation, accepter un second représentant dans cette corporation, puis vérifier un refus et les permissions avec un compte sans rôle diplomate. Vérifier aussi une corporation existante importée avec `/diplomacy importer` (accès individuels, rôle de corporation retiré, aucune nouvelle demande), la carte `/diplomacy ambassade` et une reprise après redémarrage.
