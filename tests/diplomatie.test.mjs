@@ -11,11 +11,12 @@ const { DiploManager } = await import('../dist/src/managers/DiploManager.js');
 const { settingsService } = await import('../dist/src/services/SettingsService.js');
 const { default: DiploView, DiploActions } = await import('../dist/src/view/DiploView.js');
 const { DiplomatieDemande, DiplomatieCorporation } = await import('../dist/src/entities/diplomatie/index.js');
-const ids = { guild: '100000000000000001', role: '100000000000000002', applicant: '100000000000000003', actor: '100000000000000004', bot: '100000000000000005', channel: '100000000000000006', category: '100000000000000007' };
+const ids = { guild: '100000000000000001', role: '100000000000000002', applicant: '100000000000000003', actor: '100000000000000004', bot: '100000000000000005', channel: '100000000000000006', category: '100000000000000007', requestChannel: '100000000000000040' };
 const intl = { category: '100000000000000008', role: '100000000000000009', ambassadeur: '100000000000000010' };
 settingsService.getString = async key => ({
     'bot.diplomatie.role': ids.role,
     'bot.diplomatie.category_corporations': ids.category,
+    'bot.diplomatie.channel_demande': ids.requestChannel,
     'bot.diplomatie.role_ambassadeur': ids.role + '-fr',
     'bot.diplomatie.international.role_ambassadeur': intl.ambassadeur,
     'bot.diplomatie.international.category_corporations': intl.category,
@@ -35,15 +36,17 @@ function fixture({ publicChannel = false, failGrant = false, failCommit = false,
             cache: new Collection(),
             async edit(target, permissions) {
                 operations.push(['grant', target]);
+                if (id === ids.requestChannel) operations.push(['request-access', target, permissions]);
                 if (failGrant && target === ids.applicant) throw new Error('Missing permissions');
                 this.cache.set(target, { allow: new PermissionsBitField(Object.keys(permissions).filter(key => permissions[key] === true)), deny: new PermissionsBitField() });
             },
-            async delete(target) { operations.push(['undo', target]); this.cache.delete(target); },
+            async delete(target) { operations.push(['undo', target]); if (id === ids.requestChannel) operations.push(['request-revoke', target]); this.cache.delete(target); },
         },
         async delete() { operations.push(['delete-channel', id]); },
     });
     const channel = makeChannel(ids.channel);
-    const channels = new Map([[ids.channel, channel], [ids.category, { id: ids.category, type: ChannelType.GuildCategory }]]);
+    const requestChannel = makeChannel(ids.requestChannel);
+    const channels = new Map([[ids.channel, channel], [ids.requestChannel, requestChannel], [ids.category, { id: ids.category, type: ChannelType.GuildCategory, children: { cache: new Collection() } }]]);
     const em = {
         async findOne(entity, where, options) {
             if (entity === DiplomatieDemande) {
@@ -54,7 +57,7 @@ function fixture({ publicChannel = false, failGrant = false, failCommit = false,
             return contexts.find(c => Object.entries(where).every(([key, value]) => c[key] === value)) ?? null;
         },
         async count() { return corporations.length; },
-        async find(_entity, _where, options) { return corporations.slice(options.offset, options.offset + options.limit); },
+        async find(entity, _where, options) { return entity === DiplomatieDemande ? [] : corporations.slice(options.offset, options.offset + options.limit); },
         create(entity, data) { return Object.assign(new entity(), data, { id: data.id ?? 10 }); },
         persist(entity) { if (!(entity instanceof DiplomatieDemande) && !(entity instanceof DiplomatieCorporation) && !contexts.includes(entity)) contexts.push(entity); return this; },
         async persistAndFlush(entity) { if (entity instanceof DiplomatieCorporation) corporations.push(entity); },
@@ -95,7 +98,7 @@ function fixture({ publicChannel = false, failGrant = false, failCommit = false,
     bot.channels = bot.guild.channels;
     const manager = new DiploManager(bot);
     manager.logger = { error() {}, warn() {} };
-    return { manager, request, corporation, corporations, operations, channel, channels, contexts, bot, em, makeChannel };
+    return { manager, request, corporation, corporations, operations, channel, channels, requestChannel, contexts, bot, em, makeChannel };
 }
 
 function interaction(customId, kind = 'button') {
@@ -335,4 +338,181 @@ test('ambassades : une corporation de l’autre ambassade ne peut pas être choi
 test('ambassades : données existantes rattachées à l’ambassade FR par défaut', () => {
     assert.equal(new DiplomatieDemande().ambassade, 'fr');
     assert.equal(new DiplomatieCorporation().ambassade, 'fr');
+});
+
+// ----- /diplomacy -----
+
+function representative(id, roles) {
+    const cache = new Collection(roles.map(r => [r, {}]));
+    const changes = [];
+    return {
+        id, user: { bot: false }, changes,
+        roles: { cache, async add(role) { changes.push(['add', role]); cache.set(role, {}); }, async remove(role) { changes.push(['remove', role]); cache.delete(role); } },
+    };
+}
+
+function importFixture() {
+    const f = fixture();
+    const newChannel = '100000000000000020';
+    f.channels.set(newChannel, f.makeChannel(newChannel));
+    const corpRole = '100000000000000030';
+    const alice = representative('100000000000000031', [corpRole, ids.role + '-fr']);
+    const bob = representative('100000000000000032', [corpRole]);
+    f.bot.guild.members.fetch = async options => options ? ({ id: ids.actor, roles: { cache: new Collection([[ids.role, {}]]) } }) : undefined;
+    f.bot.guild.roles.fetch = async id => id === corpRole ? { id, members: new Collection([[alice.id, alice], [bob.id, bob]]) } : { id };
+    const saved = [];
+    const persist = f.em.persist.bind(f.em);
+    f.em.persist = entity => { if (entity instanceof DiplomatieDemande) saved.push(entity); return persist(entity); };
+    return { ...f, newChannel, corpRole, alice, bob, saved };
+}
+
+test('/diplomacy importer : salon inscrit, représentants régularisés, rôle de corporation retiré mais conservé', async () => {
+    const f = importFixture();
+    const summary = await f.manager.importCorporation(f.newChannel, 'international', 'Intl Corp', f.corpRole, ids.actor);
+    const corp = f.corporations.find(c => c.name === 'Intl Corp');
+    assert.equal(corp.channelId, f.newChannel);
+    assert.equal(corp.ambassade, 'international');
+    const grants = f.operations.filter(op => op[0] === 'grant').map(op => op[1]);
+    assert.deepEqual(grants, [ids.role, f.alice.id, f.bob.id]);
+    assert.equal(f.saved.length, 2);
+    for (const d of f.saved) {
+        assert.equal(d.status, 'accepted');
+        assert.equal(d.ambassade, 'international');
+        assert.equal(d.corporation, corp);
+        assert.equal(d.processedById, ids.actor);
+    }
+    // Alice avait le rôle Ambassadeur FR : il est remplacé par l'International.
+    assert.deepEqual(f.alice.changes, [['add', intl.ambassadeur], ['remove', ids.role + '-fr'], ['remove', f.corpRole]]);
+    assert.deepEqual(f.bob.changes, [['add', intl.ambassadeur], ['remove', f.corpRole]]);
+    assert.equal(f.operations.some(op => op[0] === 'delete-role'), false);
+    assert.match(summary, /conservé/);
+    assert.match(summary, /Représentants régularisés \(2\)/);
+});
+
+test('/diplomacy importer : le rôle Ambassadeur donné n’ouvre pas de nouvelle demande', async () => {
+    const f = importFixture();
+    await f.manager.importCorporation(f.newChannel, 'fr', 'FR Corp', f.corpRole, ids.actor);
+    let looked = false;
+    const findOne = f.em.findOne.bind(f.em);
+    f.em.findOne = async (...args) => { looked = true; return findOne(...args); };
+    await f.manager.createRequest({ id: f.bob.id, guild: f.bot.guild }, 'fr');
+    assert.equal(looked, false);
+});
+
+test('/diplomacy importer : doublons refusés (salon ou nom déjà inscrits)', async () => {
+    const f = importFixture();
+    await assert.rejects(f.manager.importCorporation(ids.channel, 'fr', 'Autre nom', null, ids.actor), /déjà inscrit/);
+    await assert.rejects(f.manager.importCorporation(f.newChannel, 'fr', 'Test Corp', null, ids.actor), /existe déjà/);
+    assert.equal(f.corporations.length, 1);
+    assert.equal(f.operations.filter(op => op[0] === 'grant').length, 0);
+});
+
+test('/diplomacy importer : salon public refusé et droits restaurés si l’enregistrement échoue', async () => {
+    const pub = fixture({ publicChannel: true });
+    pub.channels.set('100000000000000020', pub.makeChannel('100000000000000020'));
+    await assert.rejects(pub.manager.importCorporation('100000000000000020', 'fr', 'Pub', null, ids.actor), /public/);
+    const f = importFixture();
+    f.em.flush = async () => { throw new Error('SQL'); };
+    await assert.rejects(f.manager.importCorporation(f.newChannel, 'fr', 'KO', f.corpRole, ids.actor), /SQL/);
+    assert.equal(f.operations.filter(op => op[0] === 'undo').length, 3);
+    assert.deepEqual(f.alice.changes, []);
+});
+
+test('/diplomacy : réservé au staff, réponse éphémère avec la carte', async () => {
+    const f = importFixture();
+    f.saved.length = 0;
+    const accepted = Object.assign(new DiplomatieDemande(), { id: 5, guildId: ids.guild, applicantId: f.alice.id, threadId: 't', status: 'accepted', corporation: f.corporation, ambassade: 'fr', requestedAt: new Date() });
+    const pending = Object.assign(new DiplomatieDemande(), { id: 6, guildId: ids.guild, applicantId: f.bob.id, threadId: 'fil', status: 'pending', ambassade: 'fr', requestedAt: new Date() });
+    f.em.find = async entity => entity === DiplomatieCorporation ? f.corporations : [accepted, pending];
+    const replies = [];
+    const command = (sub, member) => ({
+        guildId: ids.guild, channelId: f.newChannel, user: { id: ids.actor }, memberPermissions: { has: () => false },
+        options: { getSubcommand: () => sub, getString: name => ({ ambassade: 'fr', nom: 'X' })[name] ?? null, getRole: () => null },
+        async editReply(options) { replies.push(options); },
+    });
+    const { diplomacyHandler } = f.manager.getSlashHandlers();
+    await diplomacyHandler(command('ambassade'));
+    const card = replies[0].embeds[0].toJSON();
+    assert.match(card.title, /ambassade FR/);
+    assert.match(card.description, /Test Corp/);
+    assert.match(card.description, new RegExp(f.alice.id));
+    assert.match(card.fields[0].name, /\(1\)/);
+    assert.match(card.fields[0].value, /fil/);
+    f.bot.guild.members.fetch = async () => ({ id: ids.actor, roles: { cache: new Collection() } });
+    await diplomacyHandler(command('ambassade'));
+    assert.match(replies[1].content, /réservée au staff/);
+});
+
+// ----- Accès au salon des demandes -----
+
+function requestFixture({ staffRoles = [], children = [], accepted = false } = {}) {
+    const f = fixture();
+    const created = [];
+    const thread = {
+        id: 'thread-new', archived: false, isThread: () => true,
+        members: { async add() {} }, async send() {},
+    };
+    f.requestChannel.threads = { async create(options) { created.push(options); return thread; } };
+    const staff = f.makeChannel('100000000000000041');
+    staff.threads = { async fetchActive() {}, cache: new Collection(), async create() { return { id: 'suivi', isThread: () => true, archived: false, type: ChannelType.PublicThread, messages: { fetch: async () => null }, async send() { return { id: 'notice' }; } }; } };
+    f.channels.set(staff.id, staff);
+    f.channels.get(ids.category).children.cache = new Collection(children.map(c => [c.id, c]));
+    const base = settingsService.getString;
+    f.cleanup = () => { settingsService.getString = base; };
+    settingsService.getString = async key => key === 'bot.diplomatie.channel' ? staff.id : base(key);
+    const findOne = f.em.findOne.bind(f.em);
+    f.em.findOne = async (entity, where, options) => entity === DiplomatieDemande ? (where.status === 'accepted' ? (accepted ? f.request : null) : null) : findOne(entity, where, options);
+    f.em.persistAndFlush = async () => {};
+    f.bot.guild.roles.fetch = async id => ({ id, hexColor: 0, members: new Collection() });
+    f.bot.guild.members.fetch = async () => new Collection();
+    const member = {
+        id: ids.applicant, displayName: 'Candidat', displayAvatarURL: () => '', roles: { cache: new Collection(staffRoles.map(r => [r, {}])) },
+        guild: { id: ids.guild, channels: f.bot.guild.channels, roles: f.bot.guild.roles, members: f.bot.guild.members },
+    };
+    return { ...f, member, created, thread };
+}
+
+test('nouvel ambassadeur : voit le salon des demandes sans y écrire ni créer de fil, et son fil est créé', async () => {
+    const f = requestFixture();
+    try {
+        await f.manager.createRequest(f.member, 'fr').catch(() => {});
+        const access = f.operations.find(op => op[0] === 'request-access');
+        assert.ok(access, 'accès accordé');
+        assert.equal(access[1], ids.applicant);
+        assert.deepEqual(access[2], {
+            ViewChannel: true, ReadMessageHistory: true, SendMessagesInThreads: true,
+            SendMessages: false, CreatePublicThreads: false, CreatePrivateThreads: false,
+        });
+        assert.equal(f.created.length, 1);
+        assert.equal(f.created[0].type, ChannelType.PrivateThread);
+        assert.equal(f.created[0].invitable, false);
+    } finally { f.cleanup(); }
+});
+
+test('ambassadeur déjà doté d’un salon : ni accès au salon des demandes ni nouveau fil', async () => {
+    for (const options of [{ accepted: true }, { children: [{ id: 'corp', permissionOverwrites: { cache: new Collection([[ids.applicant, { allow: new PermissionsBitField(1024n) }]]) } }] }]) {
+        const f = requestFixture(options);
+        try {
+            await f.manager.createRequest(f.member, 'fr');
+            assert.equal(f.operations.some(op => op[0] === 'request-access'), false);
+            assert.equal(f.created.length, 0);
+        } finally { f.cleanup(); }
+    }
+});
+
+test('membre du staff : aucune restriction posée sur le salon des demandes', async () => {
+    const f = requestFixture({ staffRoles: [ids.role] });
+    try {
+        await f.manager.createRequest(f.member, 'fr').catch(() => {});
+        assert.equal(f.operations.some(op => op[0] === 'request-access'), false);
+    } finally { f.cleanup(); }
+});
+
+test('demande traitée : l’accès du candidat au salon des demandes est retiré', async () => {
+    const f = fixture();
+    attachClosure(f);
+    f.requestChannel.permissionOverwrites.cache.set(ids.applicant, { allow: new PermissionsBitField(), deny: new PermissionsBitField() });
+    await f.manager.handlerResponse(interaction(DiploActions.ConfirmRefuse), context);
+    assert.equal(f.request.status, 'refused');
+    assert.deepEqual(f.operations.find(op => op[0] === 'request-revoke'), ['request-revoke', ids.applicant]);
 });

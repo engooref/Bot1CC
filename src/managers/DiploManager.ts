@@ -64,9 +64,12 @@ export class DiploManager {
             let demande = await em.findOne(DiplomatieDemande, {
                 guildId: member.guild.id, applicantId: member.id, status: Status.Pending, ambassade,
             });
+            // Un ambassadeur qui a déjà un salon de corporation dans cette ambassade n'a pas de nouvelle demande à faire.
+            if (!demande && await this.hasCorporationAccess(member, ambassade)) return;
             const roleId = await this.diplomatRole();
             const parent = await this.textChannel(await settingsService.getString(keys.channelDemande));
             const staff = await this.textChannel(await settingsService.getString(keys.channel));
+            await this.openRequestChannel(parent, member, roleId);
             let thread = demande ? await member.guild.channels.fetch(demande.threadId) : null;
             if (!thread) {
                 thread = await parent.threads.create({
@@ -127,6 +130,45 @@ export class DiploManager {
             demande.notificationMessageId = message.id;
             await em.flush();
         });
+    }
+
+    /** Vrai si le membre a déjà une corporation acceptée dans cette ambassade ou un accès personnel à un salon de sa catégorie. */
+    private async hasCorporationAccess(member: GuildMember, ambassade: Ambassade): Promise<boolean> {
+        const accepted = await this.bot.db.getEm().findOne(DiplomatieDemande, {
+            guildId: member.guild.id, applicantId: member.id, ambassade, status: Status.Accepted, corporation: { $ne: null },
+        });
+        if (accepted) return true;
+        const categoryId = await settingsService.getString(AMBASSADE_SETTINGS[ambassade].categoryCorporations);
+        if (!categoryId) return false;
+        const category = await member.guild.channels.fetch(categoryId);
+        if (category?.type !== ChannelType.GuildCategory) return false;
+        return category.children.cache.some(channel => !!channel.permissionOverwrites.cache.get(member.id)?.allow.has(PermissionFlagsBits.ViewChannel));
+    }
+
+    /**
+     * Le candidat voit le salon des demandes (il y trouve son fil privé) mais n'y écrit pas et n'y crée aucun fil :
+     * il ne parle que dans son fil. Le staff, qui a ses propres droits, n'est pas restreint.
+     */
+    private async openRequestChannel(parent: TextChannel, member: GuildMember, staffRoleId: string): Promise<void> {
+        if (member.roles.cache.has(staffRoleId)) return;
+        try {
+            await parent.permissionOverwrites.edit(member.id, {
+                ViewChannel: true, ReadMessageHistory: true, SendMessagesInThreads: true,
+                SendMessages: false, CreatePublicThreads: false, CreatePrivateThreads: false,
+            }, { reason: 'Demande de diplomatie : accès au salon des demandes' });
+        } catch (err) {
+            await this.logger.error({ err, member: member.id }, 'Accès du candidat au salon des demandes impossible');
+        }
+    }
+
+    /** Retire l'accès du candidat au salon des demandes une fois la demande traitée (sauf autre demande en attente). */
+    private async closeRequestChannel(demande: DiplomatieDemande): Promise<void> {
+        const others = await this.bot.db.getEm().find(DiplomatieDemande, {
+            guildId: demande.guildId, applicantId: demande.applicantId, status: Status.Pending,
+        });
+        if (others.some(other => other.id !== demande.id)) return;
+        const parent = await this.textChannel(await settingsService.getString(AMBASSADE_SETTINGS[demande.ambassade ?? Ambassade.Fr].channelDemande));
+        if (parent.permissionOverwrites.cache.has(demande.applicantId)) await parent.permissionOverwrites.delete(demande.applicantId, 'Demande de diplomatie traitée');
     }
 
     public async handlerResponse(interaction: DiploInteraction, data: InteractionData): Promise<void> {
@@ -408,6 +450,11 @@ export class DiploManager {
         } catch (err) {
             errors.push('clôture du fil');
             await this.logger.error({ err, demandeId: demande.id }, 'Clôture du fil de diplomatie impossible');
+        }
+        try { await this.closeRequestChannel(demande); }
+        catch (err) {
+            errors.push('retrait de l’accès au salon des demandes');
+            await this.logger.error({ err, demandeId: demande.id }, 'Retrait de l’accès au salon des demandes impossible');
         }
         try {
             if (!demande.notificationChannelId || !demande.notificationMessageId) throw new Error('Notification absente');
