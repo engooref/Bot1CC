@@ -34,4 +34,7 @@ export function isFreshArrival(joinedTimestamp: number | null | undefined, now: 
 export function canDecideAmi(roleIds: Iterable<string>, roleAuth: string | null | undefined, isAdministrator: boolean): boolean {
     if (isAdministrator) return true;
     return !!roleAuth && new Set(roleIds).has(roleAuth);
+/** Types que les membres peuvent choisir à la création d'un ticket (les autres restent réservés au bot). */
+export function selectableTicketTypes<T extends { userSelectable?: boolean }>(types: T[]): T[] {
+    return types.filter(type => type.userSelectable !== false);
 }

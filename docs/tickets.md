@@ -2,6 +2,10 @@
 
 Le bot gère une catégorie **Assistance** (`managers/TicketsManager.ts`) : salon `création-tickets` (bouton), salon `recap-tickets` et un salon `tickets-<pseudo>` par ticket. Chaque ticket est enregistré (`ticket_bot`) avec son type (`ticket_type`) ; le rôle du type et les administrateurs du serveur voient le salon, `@everyone` non.
 
+## Types proposés à la création
+
+Le menu « Créer un ticket » ne propose que les types dont la colonne `ticket_type.user_selectable` vaut 1 (réglée sur le site, page Administration > Types de ticket ; 1 par défaut). Un type décoché reste utilisable par le bot (tickets « Autre » et « Ami » ouverts automatiquement). La liste est relue en base à chaque ouverture du menu, et le type choisi est revérifié à la validation : un menu resté affiché avant le changement ne permet pas de créer un ticket du type retiré. La colonne est créée par la migration du site (Site1CC `Version20261216160000`), à appliquer **avant** de déployer ce changement : sans elle, la lecture de `ticket_type` échoue.
+
 ## Mention d'un membre dans un ticket
 
 Quand un message d'un ticket ouvert (catégorie Assistance, ticket enregistré et non clos) mentionne un membre, le bot lui donne l'accès au salon (voir, écrire, historique) et l'annonce, comme l'ajout dans un fil privé. Sont ignorés : les bots, l'auteur du message, les membres qui ont déjà l'accès. Au plus 10 membres par message.
