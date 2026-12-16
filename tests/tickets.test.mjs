@@ -117,3 +117,51 @@ test('mention : sans effet hors catégorie Assistance, hors ticket enregistré o
         assert.equal(edits.length + sends.length, 0, parent);
     }
 });
+
+// --- Types sélectionnables à la création ---
+const { selectableTicketTypes } = await import('../dist/src/utils/TicketAccess.js');
+
+test('types de ticket : seuls les types sélectionnables sont proposés (un type sans réglage reste proposé)', () => {
+    const support = Object.assign(new TicketType('Support', 0n), { id: 1 });
+    const ami = Object.assign(new TicketType('Ami', 0n), { id: 2, userSelectable: false });
+    assert.equal(support.userSelectable, true);
+    assert.deepEqual(selectableTicketTypes([support, ami]).map(t => t.name), ['Support']);
+    assert.deepEqual(selectableTicketTypes([{ name: 'ancien' }]).map(t => t.name), ['ancien']);
+});
+
+function interactionFixture(values) {
+    const replies = [], updates = [];
+    return { replies, updates, interaction: {
+        values, user: { id: 'alice', username: 'Alice' }, message: { id: 'm1' },
+        async reply(o) { replies.push(o); }, async update(o) { updates.push(o); },
+        deferred: false, async fetchReply() { return { id: 'm2', channelId: 'c' }; },
+    } };
+}
+
+test('création de ticket : un type non sélectionnable est refusé même si le menu était resté affiché', async () => {
+    const hidden = Object.assign(new TicketType('Ami', 0n), { id: 4, roleAuth: 'rh', userSelectable: false });
+    const f = fixture({ types: [hidden], settings });
+    const i = interactionFixture(['4']);
+    const em = f.manager.em; em.nativeDelete = async () => 0;
+    await f.manager.createTickets(i.interaction, {});
+    assert.equal(f.created.length, 0);
+    assert.match(i.updates[0].content, /plus disponible/);
+});
+
+test('création de ticket : un type sélectionnable ouvre le ticket', async () => {
+    const open = Object.assign(new TicketType('Support', 0n), { id: 5, roleAuth: 'rh', userSelectable: true });
+    const f = fixture({ types: [open], settings });
+    const i = interactionFixture(['5']);
+    f.manager.em.nativeDelete = async () => 0;
+    await f.manager.createTickets(i.interaction, {});
+    assert.equal(f.created.length, 1);
+    assert.match(i.updates[0].content, /Votre ticket a été créé/);
+});
+
+test('menu de création : aucun type sélectionnable = message sans menu', async () => {
+    const hidden = Object.assign(new TicketType('Ami', 0n), { id: 4, roleAuth: 'rh', userSelectable: false });
+    const f = fixture({ types: [hidden], settings });
+    const i = interactionFixture([]);
+    await f.manager.sendForm(i.interaction);
+    assert.match(i.replies[0].content, /Aucun type de ticket/);
+});

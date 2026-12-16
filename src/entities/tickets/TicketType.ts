@@ -13,6 +13,10 @@ export class TicketType {
   @Property({ type: 'bigint' })
   roleAuth: string;
 
+  /** Faux : le type n'est pas proposé dans le menu de création de ticket (réglé sur le site, utilisable par le bot seul). */
+  @Property({ type: 'boolean', default: true })
+  userSelectable: boolean = true;
+
   /**
    * @param {string} name
    * @param {string|number} roleAuth
