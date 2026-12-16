@@ -1,6 +1,6 @@
 import { SettingKeys } from '../constants/SettingKeys.js';
 import {
-    ButtonInteraction, ChannelType, EmbedBuilder, GuildMember, MessageFlags,
+    ButtonInteraction, ChannelType, ChatInputCommandInteraction, EmbedBuilder, GuildMember, MessageFlags,
     ModalSubmitInteraction, PermissionFlagsBits, StringSelectMenuInteraction, TextChannel,
 } from 'discord.js';
 import { LockMode } from '@mikro-orm/core';
@@ -10,6 +10,7 @@ import { settingsService } from '../services/SettingsService.js';
 import { getManagerLogger } from '../logger.js';
 import type { InteractionData } from '../types/interaction.js';
 import { JSONTypeComponent } from '../utils/Type.js';
+import type { CommandHandler } from '../utils/SlashCommandManager.js';
 import DiploView, { DiploActions, type DiploContext } from '../view/DiploView.js';
 import { DiplomatieCorporation, DiplomatieDemande, DiplomatieDemandeStatut as Status } from '../entities/diplomatie/index.js';
 import { Ambassade, AMBASSADE_LABELS, AMBASSADE_SETTINGS } from '../constants/Ambassade.js';
@@ -37,7 +38,15 @@ export class DiploManager {
     // Sérialise les créations de salons dans ce processus ; le verrou SQL protège les décisions.
     private queue: Promise<unknown> = Promise.resolve();
 
+    /** Membres régularisés par /diplomacy importer : le rôle Ambassadeur qu'on leur donne ne doit pas ouvrir de demande. */
+    private readonly suppressed = new Map<string, number>();
+    private static readonly SUPPRESS_MS = 2 * 60_000;
+
     constructor(private readonly bot: BotManager) {}
+
+    public getSlashHandlers(): Record<string, CommandHandler> {
+        return { diplomacyHandler: this.diplomacyHandler.bind(this) as CommandHandler };
+    }
 
     private exclusive<T>(action: () => Promise<T>): Promise<T> {
         const task = this.queue.then(action);
@@ -47,6 +56,8 @@ export class DiploManager {
 
     public async createRequest(member: GuildMember, ambassade: Ambassade = Ambassade.Fr): Promise<void> {
         await this.exclusive(async () => {
+            const until = this.suppressed.get(`${member.id}:${ambassade}`);
+            if (until && until > Date.now()) return;
             const em = this.bot.db.getEm();
             const keys = AMBASSADE_SETTINGS[ambassade];
             const international = ambassade === Ambassade.International;
@@ -424,5 +435,166 @@ export class DiploManager {
             await this.logger.error({ err, demandeId: demande.id }, 'Notification de décision impossible');
         }
         return errors.length ? ` Décision enregistrée, mais ${errors.join(' et ')} à reprendre avec le bouton de la notification.` : '';
+    }
+
+    // ----- Commande /diplomacy -----
+
+    private async diplomacyHandler(interaction: ChatInputCommandInteraction): Promise<void> {
+        try {
+            if (interaction.guildId !== this.bot.guild.id) throw new DiploError('Cette commande s’utilise sur le serveur du 1CC.');
+            const roleId = await this.diplomatRole();
+            const member = await this.bot.guild.members.fetch({ user: interaction.user.id, force: true });
+            const allowed = member.roles.cache.has(roleId) || member.id === process.env.ENGOO_ID
+                || interaction.memberPermissions?.has(PermissionFlagsBits.Administrator);
+            if (!allowed) throw new DiploError('Cette commande est réservée au staff diplomatique.');
+            const ambassade = this.parseAmbassade(interaction.options.getString('ambassade', true));
+            switch (interaction.options.getSubcommand()) {
+                case 'importer': {
+                    const name = (interaction.options.getString('nom', true) ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
+                    if (!name || name.length > 100) throw new DiploError('Le nom doit contenir entre 1 et 100 caractères.');
+                    const role = interaction.options.getRole('role', false);
+                    const summary = await this.importCorporation(interaction.channelId, ambassade, name, role?.id ?? null, interaction.user.id);
+                    await interaction.editReply({ content: summary, allowedMentions: { parse: [] } });
+                    return;
+                }
+                case 'ambassade':
+                    await interaction.editReply({ embeds: [await this.ambassadeCard(ambassade)], allowedMentions: { parse: [] } });
+                    return;
+                default: throw new DiploError('Sous-commande inconnue.');
+            }
+        } catch (err) {
+            if (!(err instanceof DiploError)) await this.logger.error({ err }, 'Erreur de la commande /diplomacy');
+            const content = err instanceof DiploError ? err.message : 'La commande a échoué. Consultez les journaux du bot.';
+            await interaction.editReply({ content, embeds: [], allowedMentions: { parse: [] } });
+        }
+    }
+
+    private parseAmbassade(value: string | null): Ambassade {
+        if (value === Ambassade.Fr || value === Ambassade.International) return value;
+        throw new DiploError('Ambassade inconnue : choisissez fr ou international.');
+    }
+
+    /**
+     * Inscrit le salon où la commande est lancée comme corporation, comme si une demande avait été acceptée :
+     * staff et représentants (membres du rôle de corporation) reçoivent l’accès individuel, une demande acceptée est
+     * enregistrée pour chacun, ils reçoivent le rôle Ambassadeur de l’ambassade, puis le rôle de corporation leur est retiré.
+     * Le rôle de corporation n’est jamais supprimé (un admin s’en charge).
+     */
+    public async importCorporation(channelId: string, ambassade: Ambassade, name: string, corporationRoleId: string | null, actorId: string): Promise<string> {
+        const { corporation, representatives } = await this.exclusive(async () => {
+            const undo: Array<() => Promise<unknown>> = [];
+            try {
+                return await this.bot.db.getEm().transactional(async em => {
+                    const guildId = this.bot.guild.id;
+                    const channel = await this.textChannel(channelId);
+                    const existing = await em.findOne(DiplomatieCorporation, { channelId: channel.id });
+                    if (existing) throw new DiploError(`Ce salon est déjà inscrit : corporation « ${existing.name} » (${AMBASSADE_LABELS[existing.ambassade]}).`);
+                    const sameName = await em.findOne(DiplomatieCorporation, { guildId, name });
+                    if (sameName) throw new DiploError(`Une corporation « ${name} » existe déjà (${AMBASSADE_LABELS[sameName.ambassade]}, <#${sameName.channelId}>).`);
+                    await this.assertChannelAvailable(em, channel.id);
+                    if (channel.permissionsFor(this.bot.guild.roles.everyone)?.has(PermissionFlagsBits.ViewChannel)) {
+                        throw new DiploError('Ce salon est public. Rendez-le privé avant de l’inscrire comme corporation.');
+                    }
+                    const staffRoleId = await this.diplomatRole();
+                    let representatives: GuildMember[] = [];
+                    if (corporationRoleId) {
+                        await this.bot.guild.members.fetch();
+                        const role = await this.bot.guild.roles.fetch(corporationRoleId);
+                        if (!role) throw new DiploError('Rôle de corporation introuvable.');
+                        if ([staffRoleId, this.bot.guild.id].includes(role.id)) throw new DiploError('Choisissez le rôle propre à la corporation.');
+                        representatives = [...role.members.values()].filter(m => !m.user.bot);
+                    }
+                    const corporation = em.create(DiplomatieCorporation, { guildId, name, channelId: channel.id, ambassade, createdAt: new Date() });
+                    await em.persistAndFlush(corporation);
+                    await this.grantAccess(channel, staffRoleId, undo);
+                    const now = new Date();
+                    for (const representative of representatives) {
+                        await this.grantAccess(channel, representative.id, undo);
+                        em.persist(em.create(DiplomatieDemande, {
+                            // Pas de fil de candidature pour une corporation importée : le salon en tient lieu.
+                            guildId, applicantId: representative.id, threadId: channel.id, ambassade, corporation,
+                            status: Status.Accepted, processedById: actorId, requestedAt: now, processedAt: now,
+                        }));
+                    }
+                    await em.flush();
+                    return { corporation, representatives };
+                });
+            } catch (err) {
+                for (const compensate of undo.reverse()) {
+                    try { await compensate(); }
+                    catch (rollbackError) { await this.logger.error({ err: rollbackError }, 'Restauration Discord après échec d’import impossible'); }
+                }
+                throw err;
+            }
+        });
+
+        // Rôles Discord après l’enregistrement : un échec est signalé sans annuler l’import.
+        const ambassadorRole = await settingsService.getString(AMBASSADE_SETTINGS[ambassade].roleAmbassadeur);
+        const otherKey = AMBASSADE_SETTINGS[ambassade === Ambassade.Fr ? Ambassade.International : Ambassade.Fr].roleAmbassadeur;
+        const otherRole = await settingsService.getString(otherKey);
+        const failures: string[] = [];
+        for (const representative of representatives) {
+            try {
+                if (ambassadorRole && !representative.roles.cache.has(ambassadorRole)) {
+                    this.suppressed.set(`${representative.id}:${ambassade}`, Date.now() + DiploManager.SUPPRESS_MS);
+                    await representative.roles.add(ambassadorRole, `Import de la corporation ${corporation.name}`);
+                }
+                if (otherRole && representative.roles.cache.has(otherRole)) await representative.roles.remove(otherRole, `Import de la corporation ${corporation.name}`);
+                if (corporationRoleId) await representative.roles.remove(corporationRoleId, `Import de la corporation ${corporation.name} : accès individuel`);
+            } catch (err) {
+                failures.push(`<@${representative.id}>`);
+                await this.logger.error({ err, member: representative.id }, 'Mise à jour des rôles après import impossible');
+            }
+        }
+        const lines = [
+            `Corporation « ${corporation.name} » inscrite dans l’${AMBASSADE_LABELS[ambassade]} avec le salon <#${corporation.channelId}>.`,
+            representatives.length
+                ? `Représentants régularisés (${representatives.length}) : ${representatives.map(m => `<@${m.id}>`).join(', ')}.`.slice(0, 1500)
+                : 'Aucun représentant régularisé (pas de rôle de corporation indiqué, ou rôle vide).',
+        ];
+        if (!ambassadorRole) lines.push(`Rôle Ambassadeur non configuré (${AMBASSADE_SETTINGS[ambassade].roleAmbassadeur}) : aucun rôle donné.`);
+        if (failures.length) lines.push(`Rôles à corriger à la main pour : ${failures.join(', ')}.`.slice(0, 300));
+        if (corporationRoleId) lines.push(`Le rôle <@&${corporationRoleId}> est conservé ; un admin peut le supprimer une fois vérifié.`);
+        return lines.join('\n');
+    }
+
+    /** Carte d’une ambassade : corporations et représentants, demandes en attente, décisions passées. */
+    public async ambassadeCard(ambassade: Ambassade): Promise<EmbedBuilder> {
+        const em = this.bot.db.getEm();
+        const guildId = this.bot.guild.id;
+        const corporations = await em.find(DiplomatieCorporation, { guildId, ambassade }, { orderBy: { name: 'asc', id: 'asc' } });
+        const demandes = await em.find(DiplomatieDemande, { guildId, ambassade }, { orderBy: { requestedAt: 'asc', id: 'asc' } });
+        const representatives = new Map<number, string[]>();
+        for (const d of demandes) {
+            if (d.status !== Status.Accepted || !d.corporation) continue;
+            const ids = representatives.get(d.corporation.id) ?? [];
+            if (!ids.includes(d.applicantId)) ids.push(d.applicantId);
+            representatives.set(d.corporation.id, ids);
+        }
+        const pending = demandes.filter(d => d.status === Status.Pending);
+        const count = (status: Status) => demandes.filter(d => d.status === status).length;
+        const corporationLines = corporations.map(c => {
+            const ids = representatives.get(c.id) ?? [];
+            return `**${c.name}** · <#${c.channelId}> · ${ids.length ? ids.map(id => `<@${id}>`).join(' ') : 'aucun représentant inscrit'}`;
+        });
+        const clip = (lines: string[], max: number) => {
+            let out = '';
+            for (const [i, line] of lines.entries()) {
+                const rest = `\n… et ${lines.length - i} autre(s)`;
+                if ((out + line + '\n').length + rest.length > max) return out + rest.trim();
+                out += line + '\n';
+            }
+            return out.trim();
+        };
+        return new EmbedBuilder()
+            .setTitle(`Carte de l’${AMBASSADE_LABELS[ambassade]}`)
+            .setDescription(corporationLines.length ? clip(corporationLines, 4000) : 'Aucune corporation inscrite.')
+            .addFields(
+                { name: `Demandes en attente (${pending.length})`, value: pending.length
+                    ? clip(pending.map(d => `<@${d.applicantId}> · [fil](https://discord.com/channels/${guildId}/${d.threadId}) · ${d.requestedAt.toLocaleDateString('fr-FR')}`), 1000)
+                    : 'Aucune.' },
+                { name: 'Bilan', value: `${corporations.length} corporation(s) · ${count(Status.Accepted)} acceptée(s) · ${count(Status.Refused)} refusée(s)` },
+            )
+            .setTimestamp(new Date());
     }
 }

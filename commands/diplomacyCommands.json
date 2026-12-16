@@ -1,0 +1,55 @@
+[
+  {
+    "name": "diplomacy",
+    "description": "Gestion des ambassades (staff diplomatique)",
+    "options": [
+      {
+        "type": "SUB_COMMAND",
+        "name": "importer",
+        "description": "Inscrit ce salon comme corporation et régularise les membres de son rôle",
+        "options": [
+          {
+            "type": "STRING",
+            "name": "ambassade",
+            "description": "Ambassade de la corporation",
+            "required": true,
+            "choices": [
+              { "name": "Ambassade FR", "value": "fr" },
+              { "name": "Ambassade internationale", "value": "international" }
+            ]
+          },
+          {
+            "type": "STRING",
+            "name": "nom",
+            "description": "Nom de la corporation",
+            "required": true
+          },
+          {
+            "type": "ROLE",
+            "name": "role",
+            "description": "Rôle actuel de la corporation (ses membres sont régularisés, le rôle est conservé)",
+            "required": false
+          }
+        ]
+      },
+      {
+        "type": "SUB_COMMAND",
+        "name": "ambassade",
+        "description": "Affiche la carte d'une ambassade (visible par vous seul)",
+        "options": [
+          {
+            "type": "STRING",
+            "name": "ambassade",
+            "description": "Ambassade à afficher",
+            "required": true,
+            "choices": [
+              { "name": "Ambassade FR", "value": "fr" },
+              { "name": "Ambassade internationale", "value": "international" }
+            ]
+          }
+        ]
+      }
+    ],
+    "handler": "diplomacyHandler"
+  }
+]

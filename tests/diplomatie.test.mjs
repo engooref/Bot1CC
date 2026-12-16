@@ -95,7 +95,7 @@ function fixture({ publicChannel = false, failGrant = false, failCommit = false,
     bot.channels = bot.guild.channels;
     const manager = new DiploManager(bot);
     manager.logger = { error() {}, warn() {} };
-    return { manager, request, corporation, corporations, operations, channel, channels, contexts, bot };
+    return { manager, request, corporation, corporations, operations, channel, channels, contexts, bot, em, makeChannel };
 }
 
 function interaction(customId, kind = 'button') {
@@ -335,4 +335,107 @@ test('ambassades : une corporation de l’autre ambassade ne peut pas être choi
 test('ambassades : données existantes rattachées à l’ambassade FR par défaut', () => {
     assert.equal(new DiplomatieDemande().ambassade, 'fr');
     assert.equal(new DiplomatieCorporation().ambassade, 'fr');
+});
+
+// ----- /diplomacy -----
+
+function representative(id, roles) {
+    const cache = new Collection(roles.map(r => [r, {}]));
+    const changes = [];
+    return {
+        id, user: { bot: false }, changes,
+        roles: { cache, async add(role) { changes.push(['add', role]); cache.set(role, {}); }, async remove(role) { changes.push(['remove', role]); cache.delete(role); } },
+    };
+}
+
+function importFixture() {
+    const f = fixture();
+    const newChannel = '100000000000000020';
+    f.channels.set(newChannel, f.makeChannel(newChannel));
+    const corpRole = '100000000000000030';
+    const alice = representative('100000000000000031', [corpRole, ids.role + '-fr']);
+    const bob = representative('100000000000000032', [corpRole]);
+    f.bot.guild.members.fetch = async options => options ? ({ id: ids.actor, roles: { cache: new Collection([[ids.role, {}]]) } }) : undefined;
+    f.bot.guild.roles.fetch = async id => id === corpRole ? { id, members: new Collection([[alice.id, alice], [bob.id, bob]]) } : { id };
+    const saved = [];
+    const persist = f.em.persist.bind(f.em);
+    f.em.persist = entity => { if (entity instanceof DiplomatieDemande) saved.push(entity); return persist(entity); };
+    return { ...f, newChannel, corpRole, alice, bob, saved };
+}
+
+test('/diplomacy importer : salon inscrit, représentants régularisés, rôle de corporation retiré mais conservé', async () => {
+    const f = importFixture();
+    const summary = await f.manager.importCorporation(f.newChannel, 'international', 'Intl Corp', f.corpRole, ids.actor);
+    const corp = f.corporations.find(c => c.name === 'Intl Corp');
+    assert.equal(corp.channelId, f.newChannel);
+    assert.equal(corp.ambassade, 'international');
+    const grants = f.operations.filter(op => op[0] === 'grant').map(op => op[1]);
+    assert.deepEqual(grants, [ids.role, f.alice.id, f.bob.id]);
+    assert.equal(f.saved.length, 2);
+    for (const d of f.saved) {
+        assert.equal(d.status, 'accepted');
+        assert.equal(d.ambassade, 'international');
+        assert.equal(d.corporation, corp);
+        assert.equal(d.processedById, ids.actor);
+    }
+    // Alice avait le rôle Ambassadeur FR : il est remplacé par l'International.
+    assert.deepEqual(f.alice.changes, [['add', intl.ambassadeur], ['remove', ids.role + '-fr'], ['remove', f.corpRole]]);
+    assert.deepEqual(f.bob.changes, [['add', intl.ambassadeur], ['remove', f.corpRole]]);
+    assert.equal(f.operations.some(op => op[0] === 'delete-role'), false);
+    assert.match(summary, /conservé/);
+    assert.match(summary, /Représentants régularisés \(2\)/);
+});
+
+test('/diplomacy importer : le rôle Ambassadeur donné n’ouvre pas de nouvelle demande', async () => {
+    const f = importFixture();
+    await f.manager.importCorporation(f.newChannel, 'fr', 'FR Corp', f.corpRole, ids.actor);
+    let looked = false;
+    const findOne = f.em.findOne.bind(f.em);
+    f.em.findOne = async (...args) => { looked = true; return findOne(...args); };
+    await f.manager.createRequest({ id: f.bob.id, guild: f.bot.guild }, 'fr');
+    assert.equal(looked, false);
+});
+
+test('/diplomacy importer : doublons refusés (salon ou nom déjà inscrits)', async () => {
+    const f = importFixture();
+    await assert.rejects(f.manager.importCorporation(ids.channel, 'fr', 'Autre nom', null, ids.actor), /déjà inscrit/);
+    await assert.rejects(f.manager.importCorporation(f.newChannel, 'fr', 'Test Corp', null, ids.actor), /existe déjà/);
+    assert.equal(f.corporations.length, 1);
+    assert.equal(f.operations.filter(op => op[0] === 'grant').length, 0);
+});
+
+test('/diplomacy importer : salon public refusé et droits restaurés si l’enregistrement échoue', async () => {
+    const pub = fixture({ publicChannel: true });
+    pub.channels.set('100000000000000020', pub.makeChannel('100000000000000020'));
+    await assert.rejects(pub.manager.importCorporation('100000000000000020', 'fr', 'Pub', null, ids.actor), /public/);
+    const f = importFixture();
+    f.em.flush = async () => { throw new Error('SQL'); };
+    await assert.rejects(f.manager.importCorporation(f.newChannel, 'fr', 'KO', f.corpRole, ids.actor), /SQL/);
+    assert.equal(f.operations.filter(op => op[0] === 'undo').length, 3);
+    assert.deepEqual(f.alice.changes, []);
+});
+
+test('/diplomacy : réservé au staff, réponse éphémère avec la carte', async () => {
+    const f = importFixture();
+    f.saved.length = 0;
+    const accepted = Object.assign(new DiplomatieDemande(), { id: 5, guildId: ids.guild, applicantId: f.alice.id, threadId: 't', status: 'accepted', corporation: f.corporation, ambassade: 'fr', requestedAt: new Date() });
+    const pending = Object.assign(new DiplomatieDemande(), { id: 6, guildId: ids.guild, applicantId: f.bob.id, threadId: 'fil', status: 'pending', ambassade: 'fr', requestedAt: new Date() });
+    f.em.find = async entity => entity === DiplomatieCorporation ? f.corporations : [accepted, pending];
+    const replies = [];
+    const command = (sub, member) => ({
+        guildId: ids.guild, channelId: f.newChannel, user: { id: ids.actor }, memberPermissions: { has: () => false },
+        options: { getSubcommand: () => sub, getString: name => ({ ambassade: 'fr', nom: 'X' })[name] ?? null, getRole: () => null },
+        async editReply(options) { replies.push(options); },
+    });
+    const { diplomacyHandler } = f.manager.getSlashHandlers();
+    await diplomacyHandler(command('ambassade'));
+    const card = replies[0].embeds[0].toJSON();
+    assert.match(card.title, /ambassade FR/);
+    assert.match(card.description, /Test Corp/);
+    assert.match(card.description, new RegExp(f.alice.id));
+    assert.match(card.fields[0].name, /\(1\)/);
+    assert.match(card.fields[0].value, /fil/);
+    f.bot.guild.members.fetch = async () => ({ id: ids.actor, roles: { cache: new Collection() } });
+    await diplomacyHandler(command('ambassade'));
+    assert.match(replies[1].content, /réservée au staff/);
 });
