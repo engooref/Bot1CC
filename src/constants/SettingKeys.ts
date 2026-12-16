@@ -11,6 +11,7 @@ export const SettingKeys = {
             lundi: 'bot.channels.lundi',
             mardi: 'bot.channels.mardi',
             mercredi: 'bot.channels.mercredi',
+            metiers: 'bot.channels.metiers',
             rh: 'bot.channels.rh',
             samedi: 'bot.channels.samedi',
             training: 'bot.channels.training',

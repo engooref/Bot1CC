@@ -1,0 +1,24 @@
+{
+  "key": "bot_metiers",
+  "label": "Métiers",
+  "description": "Choix des métiers par réactions dans un salon Discord.",
+  "order": 130,
+  "groups": {
+    "bot_metiers_general": {
+      "label": "Salon",
+      "description": "Salon contenant l'embed des métiers.",
+      "order": 10
+    }
+  },
+  "settings": [
+    {
+      "key": "bot.channels.metiers",
+      "type": "entity",
+      "entity": "discord_channel",
+      "group": "bot_metiers_general",
+      "label": "Salon des métiers",
+      "default": null,
+      "description": "Salon textuel où le bot publie l'embed de choix des métiers (réaction = rôle)."
+    }
+  ]
+}
