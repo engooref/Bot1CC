@@ -596,3 +596,50 @@ test('/diplomacy note-* : réservé au staff, réponse éphémère', async () =>
     assert.match(replies[5].content, /réservée au staff/);
     assert.equal(f.notes.length, 0);
 });
+
+test('/diplomacy : staff, propriétaire et utilisateur autorisé seulement, pas les admins Discord', async () => {
+    const f = notesFixture();
+    const replies = [];
+    const command = (userId, admin) => ({
+        guildId: ids.guild, channelId: ids.channel, user: { id: userId }, memberPermissions: { has: () => admin },
+        options: { getSubcommand: () => 'note-liste', getString: () => null, getInteger: () => null, getRole: () => null },
+        async editReply(options) { replies.push(options); },
+    });
+    const { diplomacyHandler } = f.manager.getSlashHandlers();
+    const asMember = (id, roles) => { f.bot.guild.members.fetch = async () => ({ id, roles: { cache: new Collection(roles.map(r => [r, {}])) } }); };
+    asMember('100000000000000060', []);
+    await diplomacyHandler(command('100000000000000060', true));
+    assert.match(replies.at(-1).content, /réservée au staff/);
+    asMember('523426571541807117', []);
+    await diplomacyHandler(command('523426571541807117', false));
+    assert.equal(replies.at(-1).embeds[0].toJSON().title.startsWith('Notes internes'), true);
+    asMember('100000000000000061', [ids.role]);
+    await diplomacyHandler(command('100000000000000061', false));
+    assert.equal(replies.at(-1).embeds[0].toJSON().title.startsWith('Notes internes'), true);
+    // La suppression d'une note d'autrui est réservée au propriétaire et aux utilisateurs autorisés.
+    const added = await f.manager.addNote(ids.channel, '100000000000000062', 'Note d’un autre.');
+    const del = (userId) => ({
+        guildId: ids.guild, channelId: ids.channel, user: { id: userId }, memberPermissions: { has: () => true },
+        options: { getSubcommand: () => 'note-supprimer', getString: () => null, getInteger: () => added.id, getRole: () => null },
+        async editReply(options) { replies.push(options); },
+    });
+    await diplomacyHandler(del('100000000000000061'));
+    assert.match(replies.at(-1).content, /auteur/);
+    asMember('523426571541807117', []);
+    await diplomacyHandler(del('523426571541807117'));
+    assert.match(replies.at(-1).content, /supprimée/);
+});
+
+test('fiche de corporation : les dernières notes sont affichées, tronquées', async () => {
+    const f = notesFixture();
+    for (let i = 1; i <= 7; i++) await f.manager.addNote(ids.channel, ids.actor, i === 7 ? 'y'.repeat(400) : `Note ${i}`);
+    const card = (await f.manager.corporationCard(ids.channel)).toJSON();
+    const field = card.fields.find(x => x.name.startsWith('Notes internes'));
+    assert.match(field.name, /\(7\)/);
+    assert.ok(field.value.length <= 1024);
+    assert.doesNotMatch(field.value, /Note 1\b/);
+    assert.match(field.value, /Note 3\b/);
+    assert.match(field.value, /y{150}…/);
+    assert.doesNotMatch(field.value, /y{151}/);
+    assert.match(field.value, /note-liste/);
+});

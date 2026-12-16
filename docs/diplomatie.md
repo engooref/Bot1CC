@@ -40,7 +40,7 @@ Les décisions sont protégées par un verrou SQL sur la demande. Une erreur d�
 
 ## Commande `/diplomacy`
 
-Réservée au rôle du staff diplomatique, à Engooref et aux administrateurs. Les réponses ne sont visibles que par la personne qui lance la commande.
+Réservée au rôle du staff diplomatique, au propriétaire du bot (`ENGOO_ID`) et à la liste d’utilisateurs `DIPLOMACY_EXTRA_USER_IDS` (`src/constants/Ambassade.ts`). Les administrateurs Discord n’y ont pas accès sans l’un de ces droits. Discord affiche la commande à tout le monde dans sa liste : le refus se fait à l’exécution. Les réponses ne sont visibles que par la personne qui lance la commande.
 
 - **`/diplomacy importer`** `ambassade` `nom` `[role]` : à lancer **dans le salon existant** d’une corporation. Le bot fait comme pour une demande acceptée, sauf qu’il prend ce salon au lieu d’en créer un. Il refuse un salon ou un nom déjà inscrit, un salon public et un salon de suivi ou de demandes. Il inscrit la corporation dans l’ambassade choisie et donne au staff l’accès au salon. Pour chaque membre du rôle de corporation indiqué, il donne l’accès individuel et enregistre une demande acceptée (sans fil : le champ du fil contient le salon de la corporation). Il donne ensuite le rôle Ambassadeur de l’ambassade, retire celui de l’autre ambassade, puis retire le rôle de corporation. Le rôle Ambassadeur ainsi donné n’ouvre pas de nouvelle demande. **Le rôle de corporation n’est jamais supprimé** : un admin le supprime après vérification. Si la mise à jour d’un rôle échoue, l’import reste enregistré et le résumé indique les membres à corriger à la main.
 - **`/diplomacy ambassade`** : à lancer dans le salon d’une corporation. Le bot cherche ce salon parmi les corporations enregistrées en base et affiche sa fiche : nom, ambassade (FR ou internationale), salon, date d’inscription et représentants inscrits. Si le salon n’est enregistré dans aucune ambassade, le bot le dit et renvoie vers `/diplomacy importer` pour l’ajouter.
@@ -48,8 +48,8 @@ Réservée au rôle du staff diplomatique, à Engooref et aux administrateurs. L
 - **Notes internes** : à lancer dans le salon d’une corporation enregistrée. Les notes sont stockées dans `diplomatie_note`, rattachées à la corporation, et ne sont lisibles que par le staff diplomatique (réponses visibles par vous seul, jamais postées dans le salon des représentants).
   - `/diplomacy note-ajouter` `texte` : ajoute une note (1500 caractères au plus). Le bot indique son numéro.
   - `/diplomacy note-liste` : affiche les 10 dernières notes (numéro, auteur, date), la plus récente en bas.
-  - `/diplomacy note-supprimer` `numero` : supprime une note ; seul son auteur ou un administrateur le peut.
-  - La fiche `/diplomacy ambassade` indique le nombre de notes.
+  - `/diplomacy note-supprimer` `numero` : supprime une note ; seul son auteur, le propriétaire du bot ou un utilisateur de `DIPLOMACY_EXTRA_USER_IDS` le peut.
+  - La fiche `/diplomacy ambassade` indique le nombre de notes et affiche les 5 dernières, tronquées à 150 caractères. Elle reste éphémère : jamais visible d’un représentant.
 
 La commande est déclarée dans `commands/diplomacyCommands.json`.
 

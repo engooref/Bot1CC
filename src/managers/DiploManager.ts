@@ -13,7 +13,7 @@ import { JSONTypeComponent } from '../utils/Type.js';
 import type { CommandHandler } from '../utils/SlashCommandManager.js';
 import DiploView, { DiploActions, type DiploContext } from '../view/DiploView.js';
 import { DiplomatieCorporation, DiplomatieDemande, DiplomatieDemandeStatut as Status, DiplomatieNote } from '../entities/diplomatie/index.js';
-import { Ambassade, AMBASSADE_LABELS, AMBASSADE_SETTINGS } from '../constants/Ambassade.js';
+import { Ambassade, AMBASSADE_LABELS, AMBASSADE_SETTINGS, DIPLOMACY_EXTRA_USER_IDS } from '../constants/Ambassade.js';
 
 type DiploInteraction = ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
 type CorporationChoice = { id: number } | { name: string; channelId?: string };
@@ -21,6 +21,9 @@ class DiploError extends Error {}
 
 const NOTE_MAX_LENGTH = 1500;
 const NOTES_SHOWN = 10;
+/** Notes affichées dans la fiche de corporation, chacune tronquée. */
+const CARD_NOTES_SHOWN = 5;
+const CARD_NOTE_LENGTH = 150;
 
 /** Messages lus par le candidat : en anglais pour l'ambassade internationale. Les textes du staff restent en français. */
 const CANDIDATE_TEXTS: Record<Ambassade, { welcome: (id: string) => string; accepted: (channelId: string) => string; refused: string }> = {
@@ -493,14 +496,17 @@ export class DiploManager {
 
     // ----- Commande /diplomacy -----
 
+    /** Propriétaire du bot (ENGOO_ID) et utilisateurs listés en dur : peuvent lancer `/diplomacy` et supprimer toute note. */
+    private isPrivilegedUser(userId: string): boolean {
+        return userId === process.env.ENGOO_ID || DIPLOMACY_EXTRA_USER_IDS.includes(userId);
+    }
+
     private async diplomacyHandler(interaction: ChatInputCommandInteraction): Promise<void> {
         try {
             if (interaction.guildId !== this.bot.guild.id) throw new DiploError('Cette commande s’utilise sur le serveur du 1CC.');
             const roleId = await this.diplomatRole();
             const member = await this.bot.guild.members.fetch({ user: interaction.user.id, force: true });
-            const allowed = member.roles.cache.has(roleId) || member.id === process.env.ENGOO_ID
-                || interaction.memberPermissions?.has(PermissionFlagsBits.Administrator);
-            if (!allowed) throw new DiploError('Cette commande est réservée au staff diplomatique.');
+            if (!member.roles.cache.has(roleId) && !this.isPrivilegedUser(member.id)) throw new DiploError('Cette commande est réservée au staff diplomatique.');
             switch (interaction.options.getSubcommand()) {
                 case 'importer': {
                     const ambassade = this.parseAmbassade(interaction.options.getString('ambassade', true));
@@ -532,8 +538,7 @@ export class DiploManager {
                     await interaction.editReply({ content: '', embeds: [await this.notesEmbed(interaction.channelId)], allowedMentions: { parse: [] } });
                     return;
                 case 'note-supprimer': {
-                    const isAdmin = member.id === process.env.ENGOO_ID || !!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator);
-                    const id = await this.deleteNote(interaction.channelId, interaction.options.getInteger('numero', true), interaction.user.id, isAdmin);
+                    const id = await this.deleteNote(interaction.channelId, interaction.options.getInteger('numero', true), interaction.user.id, this.isPrivilegedUser(member.id));
                     await interaction.editReply({ content: `Note n°${id} supprimée.`, embeds: [], allowedMentions: { parse: [] } });
                     return;
                 }
@@ -645,6 +650,19 @@ export class DiploManager {
         const corporation = await em.findOne(DiplomatieCorporation, { guildId, channelId });
         if (!corporation) return null;
         const notes = await em.count(DiplomatieNote, { guildId, corporationId: corporation.id });
+        const latestNotes = notes ? (await em.find(DiplomatieNote, { guildId, corporationId: corporation.id }, {
+            orderBy: { createdAt: 'desc', id: 'desc' }, limit: CARD_NOTES_SHOWN,
+        })).reverse() : [];
+        let notesValue = '';
+        let shown = 0;
+        for (const note of latestNotes) {
+            const text = note.content.replace(/\s+/g, ' ');
+            const line = `**n°${note.id}** · <@${note.authorId}> · ${note.createdAt.toLocaleDateString('fr-FR')} : ${text.length > CARD_NOTE_LENGTH ? `${text.slice(0, CARD_NOTE_LENGTH)}…` : text}\n`;
+            if ((notesValue + line).length > 950) break;
+            notesValue += line;
+            shown++;
+        }
+        if (shown < notes) notesValue += '`/diplomacy note-liste` pour tout voir.';
         const demandes = await em.find(DiplomatieDemande, { guildId, corporation, status: Status.Accepted }, { orderBy: { processedAt: 'asc', id: 'asc' } });
         const seen = new Set<string>();
         const lines: string[] = [];
@@ -664,7 +682,7 @@ export class DiploManager {
             .setDescription(`Ambassade : **${AMBASSADE_LABELS[corporation.ambassade] ?? `inconnue (${String(corporation.ambassade)})`}**\nSalon : <#${corporation.channelId}>\nInscrite le ${corporation.createdAt.toLocaleDateString('fr-FR')}`)
             .addFields(
                 { name: `Représentants (${lines.length})`, value: representatives.trim() || 'Aucun représentant inscrit.' },
-                { name: `Notes internes (${notes})`, value: notes ? 'Voir `/diplomacy note-liste` (réservé au staff).' : 'Aucune. `/diplomacy note-ajouter` pour en écrire une.' },
+                { name: `Notes internes (${notes})`, value: notesValue.trim() || 'Aucune. `/diplomacy note-ajouter` pour en écrire une.' },
             );
     }
 
