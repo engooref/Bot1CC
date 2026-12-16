@@ -254,3 +254,26 @@ test('menu de création : aucun type sélectionnable = message sans menu', async
     await f.manager.sendForm(i.interaction);
     assert.match(i.replies[0].content, /Aucun type de ticket/);
 });
+
+test('Ami : le ticket s\'ouvre sans bouton Clôturer, avec seulement Valider / Refuser', async () => {
+    const ami = Object.assign(new TicketType('Ami', 0n), { id: 4, roleAuth: 'rh' });
+    const f = fixture({ types: [ami], settings, motifRoles: ['ami'] });
+    f.member.joinedTimestamp = Date.now();
+    f.bot.guild.roles.fetch = async id => ({ id });
+    f.bot.guild.channels.fetch = async () => new Collection();
+    await f.manager.onAmiRoleAdded(f.member);
+    assert.equal(f.created.length, 1);
+    const sends = f.calls.filter(c => c[0] === 'send').map(c => c[1]);
+    assert.equal(sends.length, 2);
+    assert.equal(sends[0].components, undefined, 'le message d\'ouverture n\'a aucun bouton');
+    assert.doesNotMatch(sends[0].embeds[0].description, /options ci-dessous/);
+    const labels = sends[1].components.flatMap(row => row.components.map(c => c.data.label));
+    assert.deepEqual(labels, ["Valider l'Ami", 'Refuser']);
+});
+
+test('Autre : le ticket garde le bouton Clôturer (seul moyen de le fermer)', async () => {
+    const f = fixture({ types: [autre], settings });
+    await f.manager.onOnboardingCompleted(f.member, 0);
+    const labels = f.calls.filter(c => c[0] === 'send')[0][1].components.flatMap(row => row.components.map(c => c.data.label));
+    assert.deepEqual(labels, ['Clôturer']);
+});

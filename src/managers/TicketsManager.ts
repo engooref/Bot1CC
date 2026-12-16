@@ -163,7 +163,7 @@ export class TicketManager {
     }
 
     /** Crée le salon et l'enregistrement d'un ticket pour un membre (à sa demande ou ouvert par le bot). */
-    private async openTicket(userId: string, username: string, type: TicketType, intro?: string) {
+    private async openTicket(userId: string, username: string, type: TicketType, intro?: string, closeButton = true) {
         const roleType = this.bot.guild.roles.cache.get(type.roleAuth);
 
         const adminRoles = this.bot.guild.roles.cache.filter(role =>
@@ -226,21 +226,20 @@ export class TicketManager {
 
         await this.em.persist(ticket).flush();
 
-        const view = new CloseTicketView(this.bot, ticket.id);
-
-        await view.sendOrEdit( channel, null,
-            {
-                content: intro,
-                allowedMentions: { users: [userId], roles: roleType ? [roleType.id] : [] },
-                embeds: [
-                    {
-                        title: `Ticket n°${ticket.id} Créé`,
-                        description: `Votre ticket a été créé avec succès. ${roleType ? `${roleType}` : ''}\nUtilisez les options ci-dessous pour le gérer.`,
-                        color: Math.floor(Math.random()*0xffffff)
-                    }
-                ]
-            }
-        );
+        const message = {
+            content: intro,
+            allowedMentions: { users: [userId], roles: roleType ? [roleType.id] : [] },
+            embeds: [
+                {
+                    title: `Ticket n°${ticket.id} Créé`,
+                    description: `Votre ticket a été créé avec succès. ${roleType ? `${roleType}` : ''}${closeButton ? '\nUtilisez les options ci-dessous pour le gérer.' : ''}`,
+                    color: Math.floor(Math.random()*0xffffff)
+                }
+            ]
+        };
+        // Sans bouton Clôturer (ticket Ami) : seule la décision de l'équipe clôt le ticket, et lève les accès masqués.
+        if (closeButton) await new CloseTicketView(this.bot, ticket.id).sendOrEdit(channel, null, message);
+        else await channel.send(message);
         await this.logger.debug(`Ticket n°${ticket.id} Créer`)
         return { channel, ticket };
     }
@@ -420,7 +419,7 @@ export class TicketManager {
                 onlyBeyondEveryone: true,
             });
             const { channel, ticket } = await this.openTicket(member.id, member.user.username, type,
-                `<@${member.id}> bienvenue : votre statut d'Ami doit être vérifié par l'équipe. En attendant, vous gardez l'accès à l'accueil. Indiquez ici quel membre du 1CC vous connaît.`);
+                `<@${member.id}> bienvenue : votre statut d'Ami doit être vérifié par l'équipe. En attendant, vous gardez l'accès à l'accueil. Indiquez ici quel membre du 1CC vous connaît.`, false);
             await new AmiTicketView(this.bot, ticket.id, member.id, saved).send(channel as TextChannel, {
                 content: `Vérification de l'Ami <@${member.id}> : un RH ou un administrateur peut valider ou refuser.`,
                 allowedMentions: { parse: [] },
