@@ -72,15 +72,15 @@ export class MetierRoleManager {
     const channel = await this.getChannel();
     if (!channel) return;
 
-    const lignes: string[] = [];
-    for (const m of this.metiers) {
-      if (this.bot.guild.roles.cache.has(m.roleId)) lignes.push(`${m.emoji} : ${m.nom}`);
-      else void this.logger.warn(`Rôle ${m.roleId} introuvable pour le métier « ${m.nom} ».`);
-    }
     const embed = new EmbedBuilder()
       .setTitle('Métiers')
-      .setDescription(['Réagissez avec les emojis de vos métiers pour recevoir le rôle associé (retirez la réaction pour le perdre) :', '', ...lignes].join('\n'))
+      .setDescription('Réagissez avec les emojis de vos métiers pour recevoir le rôle associé (retirez la réaction pour le perdre) :')
       .setColor(0x2b6cb0);
+    for (const m of this.metiers) {
+      const role = this.bot.guild.roles.cache.get(m.roleId);
+      if (role) embed.addFields({ name: '​', value: `${m.emoji} : ${m.nom}`, inline: false });
+      else void this.logger.warn(`Rôle ${m.roleId} introuvable pour le métier « ${m.nom} ».`);
+    }
 
     const fetched = await channel.messages.fetch({ limit: 50 });
     const existing = fetched.find(m => m.author.id === this.bot.user!.id && m.embeds.length > 0);
