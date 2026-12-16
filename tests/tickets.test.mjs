@@ -205,6 +205,8 @@ test('Ami : un rôle donné à un ancien membre n\'ouvre rien', async () => {
     f.bot.guild.channels.fetch = async () => { throw new Error('ne doit pas masquer'); };
     await f.manager.onAmiRoleAdded(f.member);
     assert.equal(f.created.length, 0);
+});
+
 // --- Types sélectionnables à la création ---
 const { selectableTicketTypes } = await import('../dist/src/utils/TicketAccess.js');
 

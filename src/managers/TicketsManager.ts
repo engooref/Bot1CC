@@ -10,10 +10,9 @@ import { ViewHandlers } from "../view/BaseView.js";
 import { Message, GuildMember } from "discord.js";
 import { settingsService } from "../services/SettingsService.js";
 import { SettingKeys } from "../constants/SettingKeys.js";
-import { AMI_TICKET_TYPE_NAME, canDecideAmi, isFreshArrival, isOtherArrival, mentionsToAdd, OTHER_TICKET_TYPE_NAME } from "../utils/TicketAccess.js";
+import { AMI_TICKET_TYPE_NAME, canDecideAmi, isFreshArrival, isOtherArrival, mentionsToAdd, OTHER_TICKET_TYPE_NAME, selectableTicketTypes } from "../utils/TicketAccess.js";
 import { maskMemberChannels, restoreMemberChannels, type SavedChannelAccessMap } from "../utils/ChannelMask.js";
 import { arrivalDelayMs } from "../utils/RecruitmentDelays.js";
-import { isOtherArrival, mentionsToAdd, OTHER_TICKET_TYPE_NAME, selectableTicketTypes } from "../utils/TicketAccess.js";
 
 const CATEGORY_NAME = "Assistance";
 
