@@ -58,6 +58,7 @@ export const SettingKeys = {
         },
         roles: {
             postulant: 'bot.roles.postulant',
+            ami: 'bot.roles.ami',
             reserviste: 'bot.roles.reserviste',
         },
         voice: {

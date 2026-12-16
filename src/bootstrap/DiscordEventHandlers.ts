@@ -19,6 +19,7 @@ import {
   VoiceChannel,
   PermissionFlagsBits,
   Events,
+  GuildMemberFlags,
   MessageReaction,
   PartialMessageReaction,
   User as DiscordUser,
@@ -40,6 +41,7 @@ import * as path from 'node:path';
 
 export function registerDiscordEvents(bot: BotManager): void {
   bot.on(Events.MessageCreate, message => {
+    void bot.ticketManager?.onMessage(message).catch(err => botLogger.error({ op: 'TICKET_MENTION', err }));
     void bot.recrutementManager?.onMessage(message).catch(err => botLogger.error({ op: 'RECRUTEMENT_ACTIVITY', err }));
   });
   bot.on(Events.GuildRoleCreate, (role) => _onGuildRoleCreate(bot, role));
@@ -230,6 +232,10 @@ export async function _onGuildMemberUpdate(
   
   const rolesChanged = addedRoles.size > 0 || removedRoles.size > 0;
   const nameChanged = before.partial || before.displayName !== after.displayName;
+  // Onboarding terminé (drapeau Discord) : un arrivant sans motif reçoit un ticket « Autre ».
+  if (!before.partial && !before.flags?.has(GuildMemberFlags.CompletedOnboarding) && after.flags?.has(GuildMemberFlags.CompletedOnboarding)) {
+    void bot.ticketManager?.onOnboardingCompleted(after).catch(err => botLogger.error({ op: 'TICKET_AUTRE', err, user: after.id }));
+  }
   if (before.pending && !after.pending && !after.user.bot) {
     try {
       await bot.recrutementManager?.onMember(after);
