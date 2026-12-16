@@ -93,10 +93,9 @@ Pour ajouter une slash command : décrire la commande dans `commands/<domaine>Co
 
 | Domaine | Code | Documentation |
 | --- | --- | --- |
-| Tickets (catégorie « Assistance », salons de création et de récapitulatif) | `managers/TicketsManager.ts`, `view/TicketsView.ts` | — |
+| Tickets (catégorie « Assistance », salons de création et de récapitulatif) | `managers/TicketsManager.ts`, `view/TicketsView.ts` | `docs/tickets.md` |
 | Issues GitHub depuis un ticket (`/github issue`) | `managers/GithubManager.ts`, `utils/GithubLabels.ts` | `docs/github-issues.md` |
 | Recrutement | `managers/RecrutementManager.ts` | `docs/recrutement.md` |
-| Tickets d’assistance | `managers/TicketsManager.ts` | `docs/tickets.md` |
 | Parrainage | `managers/ParrainageManager.ts` | `docs/parrainage.md` |
 | Diplomatie | `managers/DiploManager.ts` | `docs/diplomatie.md` |
 | Événements, opérations | `managers/EventManager.ts`, `OperationManager.ts` | — |
