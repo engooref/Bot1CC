@@ -55,6 +55,7 @@ export async function createManagers(bot: BotManager): Promise<void> {
     ...bot.githubManager.getSlashHandlers(),
     ...bot.meetingManager.getSlashHandlers(),
     ...bot.autoMessageManager.getSlashHandlers(),
+    ...bot.diploManager.getSlashHandlers(),
   } as Record<string, CommandHandler>;
 
   bot.slashCommandManager = new SlashCommandManager(bot, handlersMap);

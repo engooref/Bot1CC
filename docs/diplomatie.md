@@ -32,6 +32,15 @@ La catégorie n’est requise que pour créer un nouveau salon. Un salon existan
 
 Les décisions sont protégées par un verrou SQL sur la demande. Une erreur d’attribution des permissions laisse la demande en attente. Une erreur SQL déclenche une tentative de restauration des permissions modifiées et de suppression du salon nouvellement créé. Si Discord refuse aussi cette restauration, le détail est journalisé pour correction manuelle. Les appels Discord et la transaction SQL ne forment pas une transaction atomique : un arrêt brutal entre les deux peut nécessiter cette vérification.
 
+## Commande `/diplomacy`
+
+Réservée au rôle du staff diplomatique, à Engooref et aux administrateurs. Les réponses ne sont visibles que par la personne qui lance la commande.
+
+- **`/diplomacy importer`** `ambassade` `nom` `[role]` : à lancer **dans le salon existant** d’une corporation. Le bot fait comme pour une demande acceptée, sauf qu’il prend ce salon au lieu d’en créer un. Il refuse un salon ou un nom déjà inscrit, un salon public et un salon de suivi ou de demandes. Il inscrit la corporation dans l’ambassade choisie et donne au staff l’accès au salon. Pour chaque membre du rôle de corporation indiqué, il donne l’accès individuel et enregistre une demande acceptée (sans fil : le champ du fil contient le salon de la corporation). Il donne ensuite le rôle Ambassadeur de l’ambassade, retire celui de l’autre ambassade, puis retire le rôle de corporation. Le rôle Ambassadeur ainsi donné n’ouvre pas de nouvelle demande. **Le rôle de corporation n’est jamais supprimé** : un admin le supprime après vérification. Si la mise à jour d’un rôle échoue, l’import reste enregistré et le résumé indique les membres à corriger à la main.
+- **`/diplomacy ambassade`** `ambassade` : carte de l’ambassade, avec les corporations, leur salon et leurs représentants inscrits, les demandes en attente (avec le lien du fil) et le bilan des décisions.
+
+La commande est déclarée dans `commands/diplomacyCommands.json`.
+
 ## Mise en service et vérification
 
 Appliquer la migration `Migration20261216120000` (colonne `ambassade`, valeur `fr` pour les demandes et corporations existantes), puis renseigner les réglages de l’ambassade internationale. Pour une base neuve, appliquer d’abord la migration `Migration20260912000000` qui crée `diplomatie_corporation` et `diplomatie_demande` avant d’activer le parcours. Elle n’est pas appliquée automatiquement par ce changement. Le chemin des migrations compilées est `dist/src/migrations`, conformément à la sortie de TypeScript.

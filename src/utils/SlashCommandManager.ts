@@ -10,6 +10,8 @@ interface SimpleOption {
   name: string;
   description: string;
   required?: boolean;
+  /** Valeurs proposées par Discord (options STRING uniquement). */
+  choices?: Array<{ name: string; value: string }>;
 }
 
 interface SubCommandOption {
@@ -69,11 +71,13 @@ export class SlashCommandManager {
               if (Array.isArray(opt.options)) {
                 for (const subOpt of opt.options) {
                   if (subOpt.type === "STRING") {
-                    sub.addStringOption(o =>
+                    sub.addStringOption(o => {
                       o.setName(subOpt.name)
                        .setDescription(subOpt.description)
-                       .setRequired(!!subOpt.required)
-                    );
+                       .setRequired(!!subOpt.required);
+                      if (subOpt.choices?.length) o.addChoices(...subOpt.choices);
+                      return o;
+                    });
                   } else if (subOpt.type === "USER") {
                     sub.addUserOption(o =>
                       o.setName(subOpt.name)

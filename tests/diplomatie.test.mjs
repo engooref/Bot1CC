@@ -95,7 +95,7 @@ function fixture({ publicChannel = false, failGrant = false, failCommit = false,
     bot.channels = bot.guild.channels;
     const manager = new DiploManager(bot);
     manager.logger = { error() {}, warn() {} };
-    return { manager, request, corporation, corporations, operations, channel, channels, contexts, bot };
+    return { manager, request, corporation, corporations, operations, channel, channels, contexts, bot, em, makeChannel };
 }
 
 function interaction(customId, kind = 'button') {
