@@ -82,7 +82,7 @@ Les paramètres sont stockés dans la base **locale** : tu ne modifies pas ceux 
 
 ## Les tables du bot
 
-Le schéma de la base est décrit par les migrations de Site1CC, y compris les tables du recrutement. Trois tables n'y figurent pas, parce que le bot les possède encore : `view_context`, `diplomatie_corporation` et `diplomatie_demande` (la liste de `src/FilteredMigrationGenerator.ts`). `scripts/dev-init-tables.mjs` les crée dans la base **locale** si elles manquent. Il refuse de s'exécuter si `MYSQL_URL` ne vise pas `host.docker.internal`, `localhost`, `127.0.0.1` ou `db`, ne modifie aucune table existante et ne supprime rien.
+Le schéma de la base est décrit par les migrations de Site1CC, y compris les tables du recrutement. Quatre tables n'y figurent pas, parce que le bot les possède encore : `view_context`, `diplomatie_corporation`, `diplomatie_demande` et `diplomatie_note` (la liste de `src/FilteredMigrationGenerator.ts`). `scripts/dev-init-tables.mjs` les crée dans la base **locale** si elles manquent. Il refuse de s'exécuter si `MYSQL_URL` ne vise pas `host.docker.internal`, `localhost`, `127.0.0.1` ou `db`, ne modifie aucune table existante et ne supprime rien.
 
 Il ne crée **pas** de migration et ne touche ni aux migrations existantes ni à `.gitignore`.
 

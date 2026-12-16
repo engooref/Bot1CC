@@ -10,7 +10,7 @@ process.env.BOT_TOKEN = 'test-only';
 const { DiploManager } = await import('../dist/src/managers/DiploManager.js');
 const { settingsService } = await import('../dist/src/services/SettingsService.js');
 const { default: DiploView, DiploActions } = await import('../dist/src/view/DiploView.js');
-const { DiplomatieDemande, DiplomatieCorporation } = await import('../dist/src/entities/diplomatie/index.js');
+const { DiplomatieDemande, DiplomatieCorporation, DiplomatieNote } = await import('../dist/src/entities/diplomatie/index.js');
 const ids = { guild: '100000000000000001', role: '100000000000000002', applicant: '100000000000000003', actor: '100000000000000004', bot: '100000000000000005', channel: '100000000000000006', category: '100000000000000007', requestChannel: '100000000000000040' };
 const intl = { category: '100000000000000008', role: '100000000000000009', ambassadeur: '100000000000000010' };
 settingsService.getString = async key => ({
@@ -520,4 +520,79 @@ test('demande traitée : l’accès du candidat au salon des demandes est retir�
     await f.manager.handlerResponse(interaction(DiploActions.ConfirmRefuse), context);
     assert.equal(f.request.status, 'refused');
     assert.deepEqual(f.operations.find(op => op[0] === 'request-revoke'), ['request-revoke', ids.applicant]);
+});
+
+// ----- Notes internes -----
+
+function notesFixture() {
+    const f = fixture();
+    const notes = [];
+    let next = 1;
+    f.em.findOne = (orig => async (entity, where, options) => entity === DiplomatieNote
+        ? notes.find(n => Object.entries(where).every(([k, v]) => n[k] === v)) ?? null
+        : orig(entity, where, options))(f.em.findOne.bind(f.em));
+    f.em.create = (orig => (entity, data) => entity === DiplomatieNote ? Object.assign(new DiplomatieNote(), data) : orig(entity, data))(f.em.create.bind(f.em));
+    f.em.persistAndFlush = (orig => async entity => { if (entity instanceof DiplomatieNote) { entity.id = next++; notes.push(entity); } else await orig(entity); })(f.em.persistAndFlush.bind(f.em));
+    f.em.count = (orig => async (entity, where) => entity === DiplomatieNote ? notes.filter(n => n.corporationId === where.corporationId).length : orig(entity, where))(f.em.count.bind(f.em));
+    f.em.find = (orig => async (entity, where, options) => entity === DiplomatieNote
+        ? notes.filter(n => n.corporationId === where.corporationId).sort((a, b) => b.id - a.id).slice(0, options.limit)
+        : orig(entity, where, options))(f.em.find.bind(f.em));
+    f.em.removeAndFlush = async note => { notes.splice(notes.indexOf(note), 1); };
+    return { ...f, notes };
+}
+
+test('notes internes : ajout, liste et suppression par l’auteur ou un admin', async () => {
+    const f = notesFixture();
+    const first = await f.manager.addNote(ids.channel, ids.actor, '  Premier contact fait.  ');
+    assert.equal(first.corporationName, 'Test Corp');
+    await f.manager.addNote(ids.channel, '100000000000000050', 'Relancer la semaine prochaine.');
+    assert.equal(f.notes[0].content, 'Premier contact fait.');
+    assert.equal(f.notes[0].corporationId, 2);
+    const embed = (await f.manager.notesEmbed(ids.channel)).toJSON();
+    assert.match(embed.title, /Test Corp/);
+    assert.match(embed.description, /Premier contact fait/);
+    assert.match(embed.description, /Relancer la semaine prochaine/);
+    assert.ok(embed.description.indexOf('Premier') < embed.description.indexOf('Relancer'));
+    // Un autre diplomate ne supprime pas la note d'autrui ; un admin le peut ; l'auteur aussi.
+    await assert.rejects(f.manager.deleteNote(ids.channel, 1, '100000000000000050', false), /auteur/);
+    assert.equal(await f.manager.deleteNote(ids.channel, 1, '100000000000000050', true), 1);
+    assert.equal(await f.manager.deleteNote(ids.channel, 2, '100000000000000050', false), 2);
+    assert.equal(f.notes.length, 0);
+    await assert.rejects(f.manager.deleteNote(ids.channel, 1, ids.actor, true), /Aucune note/);
+});
+
+test('notes internes : texte vide ou trop long et salon non enregistré refusés', async () => {
+    const f = notesFixture();
+    await assert.rejects(f.manager.addNote(ids.channel, ids.actor, '   '), /vide/);
+    await assert.rejects(f.manager.addNote(ids.channel, ids.actor, 'x'.repeat(1501)), /trop longue/);
+    await assert.rejects(f.manager.addNote('100000000000000099', ids.actor, 'note'), /\/diplomacy importer/);
+    await assert.rejects(f.manager.notesEmbed('100000000000000099'), /\/diplomacy importer/);
+    assert.equal(f.notes.length, 0);
+});
+
+test('/diplomacy note-* : réservé au staff, réponse éphémère', async () => {
+    const f = notesFixture();
+    const replies = [];
+    const command = (sub, values = {}, admin = false) => ({
+        guildId: ids.guild, channelId: ids.channel, user: { id: ids.actor }, memberPermissions: { has: () => admin },
+        options: { getSubcommand: () => sub, getString: name => values[name] ?? null, getInteger: name => values[name] ?? null, getRole: () => null },
+        async editReply(options) { replies.push(options); },
+    });
+    const { diplomacyHandler } = f.manager.getSlashHandlers();
+    await diplomacyHandler(command('note-ajouter', { texte: 'À suivre.' }));
+    assert.match(replies[0].content, /Note n°1 ajoutée/);
+    await diplomacyHandler(command('note-liste'));
+    assert.match(replies[1].embeds[0].toJSON().description, /À suivre/);
+    await diplomacyHandler(command('ambassade'));
+    const field = replies[2].embeds[0].toJSON().fields.find(x => x.name.startsWith('Notes internes'));
+    assert.match(field.name, /\(1\)/);
+    await diplomacyHandler(command('note-supprimer', { numero: 1 }));
+    assert.match(replies[3].content, /supprimée/);
+    // Un membre hors staff ne voit ni n'écrit rien.
+    f.bot.guild.members.fetch = async () => ({ id: ids.actor, roles: { cache: new Collection() } });
+    await diplomacyHandler(command('note-ajouter', { texte: 'Intrus' }));
+    await diplomacyHandler(command('note-liste'));
+    assert.match(replies[4].content, /réservée au staff/);
+    assert.match(replies[5].content, /réservée au staff/);
+    assert.equal(f.notes.length, 0);
 });

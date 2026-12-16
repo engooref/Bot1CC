@@ -45,11 +45,17 @@ Réservée au rôle du staff diplomatique, à Engooref et aux administrateurs. L
 - **`/diplomacy importer`** `ambassade` `nom` `[role]` : à lancer **dans le salon existant** d’une corporation. Le bot fait comme pour une demande acceptée, sauf qu’il prend ce salon au lieu d’en créer un. Il refuse un salon ou un nom déjà inscrit, un salon public et un salon de suivi ou de demandes. Il inscrit la corporation dans l’ambassade choisie et donne au staff l’accès au salon. Pour chaque membre du rôle de corporation indiqué, il donne l’accès individuel et enregistre une demande acceptée (sans fil : le champ du fil contient le salon de la corporation). Il donne ensuite le rôle Ambassadeur de l’ambassade, retire celui de l’autre ambassade, puis retire le rôle de corporation. Le rôle Ambassadeur ainsi donné n’ouvre pas de nouvelle demande. **Le rôle de corporation n’est jamais supprimé** : un admin le supprime après vérification. Si la mise à jour d’un rôle échoue, l’import reste enregistré et le résumé indique les membres à corriger à la main.
 - **`/diplomacy ambassade`** : à lancer dans le salon d’une corporation. Le bot cherche ce salon parmi les corporations enregistrées en base et affiche sa fiche : nom, ambassade (FR ou internationale), salon, date d’inscription et représentants inscrits. Si le salon n’est enregistré dans aucune ambassade, le bot le dit et renvoie vers `/diplomacy importer` pour l’ajouter.
 
+- **Notes internes** : à lancer dans le salon d’une corporation enregistrée. Les notes sont stockées dans `diplomatie_note`, rattachées à la corporation, et ne sont lisibles que par le staff diplomatique (réponses visibles par vous seul, jamais postées dans le salon des représentants).
+  - `/diplomacy note-ajouter` `texte` : ajoute une note (1500 caractères au plus). Le bot indique son numéro.
+  - `/diplomacy note-liste` : affiche les 10 dernières notes (numéro, auteur, date), la plus récente en bas.
+  - `/diplomacy note-supprimer` `numero` : supprime une note ; seul son auteur ou un administrateur le peut.
+  - La fiche `/diplomacy ambassade` indique le nombre de notes.
+
 La commande est déclarée dans `commands/diplomacyCommands.json`.
 
 ## Mise en service et vérification
 
-Appliquer la migration `Migration20261216120000` (colonne `ambassade`, valeur `fr` pour les demandes et corporations existantes), puis renseigner les réglages de l’ambassade internationale. Pour une base neuve, appliquer d’abord la migration `Migration20260912000000` qui crée `diplomatie_corporation` et `diplomatie_demande` avant d’activer le parcours. Elle n’est pas appliquée automatiquement par ce changement. Le chemin des migrations compilées est `dist/src/migrations`, conformément à la sortie de TypeScript.
+Appliquer la migration `Migration20261216150000` (nouvelle table `diplomatie_note`) pour les notes internes. Appliquer la migration `Migration20261216120000` (colonne `ambassade`, valeur `fr` pour les demandes et corporations existantes), puis renseigner les réglages de l’ambassade internationale. Pour une base neuve, appliquer d’abord la migration `Migration20260912000000` qui crée `diplomatie_corporation` et `diplomatie_demande` avant d’activer le parcours. Elle n’est pas appliquée automatiquement par ce changement. Le chemin des migrations compilées est `dist/src/migrations`, conformément à la sortie de TypeScript.
 
 Lancer `npm run test:diplomatie` pour compiler et exécuter les tests avec Discord et la base simulés. Ils couvrent les autorisations, la sélection, la création et l’association de salons, les décisions concurrentes, les erreurs d’accès ou de commit et la reprise de clôture.
 
