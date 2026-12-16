@@ -46,6 +46,8 @@ export function registerComponentHandlers(bot: BotManager): void {
         await bot.ticketManager.sendForm(interaction);
       else if (interaction.customId === Handlers.CloseTicket)
         await bot.ticketManager.closeForm(interaction, data);
+      else if (interaction.customId === Handlers.AmiValidate || interaction.customId === Handlers.AmiRefuse)
+        await bot.ticketManager.amiDecision(interaction, data, interaction.customId === Handlers.AmiValidate);
     }
     else if ((interaction as StringSelectMenuInteraction).customId === Handlers.SelectType)
       await bot.ticketManager.createTickets(interaction as StringSelectMenuInteraction, data);

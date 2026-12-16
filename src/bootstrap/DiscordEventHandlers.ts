@@ -260,6 +260,21 @@ export async function _onGuildMemberUpdate(
   }
 
   if (!after.user.bot && addedRoles.size) {
+    // Ami : ticket de vérification et accès restreints ; Postulant : un Ami qui postule quitte ce circuit.
+    for (const [setting, operation, handler] of [
+      [SettingKeys.bot.roles.ami, 'TICKET_AMI', () => bot.ticketManager?.onAmiRoleAdded(after)],
+      [SettingKeys.bot.roles.postulant, 'TICKET_AMI_POSTULANT', () => bot.ticketManager?.onPostulantRoleAdded(after)],
+    ] as const) {
+      try {
+        const roleId = await settingsService.getString(setting);
+        if (roleId && addedRoles.has(roleId)) await handler();
+      } catch (err) {
+        await botLogger.error({ op: operation, err, user: after.id });
+      }
+    }
+  }
+
+  if (!after.user.bot && addedRoles.size) {
     // Une demande par ambassade (FR / internationale) dont le rôle Ambassadeur vient d'être ajouté.
     try {
       for (const ambassade of await ambassadesForRoles(addedRoles.keys())) {

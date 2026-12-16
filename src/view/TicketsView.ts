@@ -10,6 +10,8 @@ export enum Handlers {
   SelectType = 'select_ticket_type',
   CloseTicket = 'closeTicket',
   SubmitClose = 'submitCloseModal',
+  AmiValidate = 'amiValidate',
+  AmiRefuse = 'amiRefuse',
 }
 
 /** View for selecting ticket type **/
@@ -82,7 +84,17 @@ export class CloseTicketView extends BaseComponentView {
 
 }
 
+/** Boutons du ticket de vérification d'un Ami. `saved` : salons masqués au membre, rétablis à la décision. */
+export class AmiTicketView extends BaseComponentView {
+  constructor(bot: BotManager, private ticketId: number, private userId: string, private saved: Record<string, unknown>) {
+    const json: JSONComponent[] = [
+      { type: JSONTypeComponent.Button, customId: Handlers.AmiValidate, label: "Valider l'Ami", style: "Success" },
+      { type: JSONTypeComponent.Button, customId: Handlers.AmiRefuse, label: 'Refuser', style: "Danger" },
+    ];
+    super(bot, ViewHandlers.TicketsHandler, ComponentType.Button, json);
+  }
 
-
-
-
+  protected getData(_customId: string) {
+    return { ticketId: this.ticketId, userId: this.userId, saved: this.saved };
+  }
+}

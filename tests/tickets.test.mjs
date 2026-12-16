@@ -118,6 +118,95 @@ test('mention : sans effet hors catégorie Assistance, hors ticket enregistré o
     }
 });
 
+// --- Circuit Ami ---
+const { isFreshArrival, canDecideAmi } = await import('../dist/src/utils/TicketAccess.js');
+const { maskMemberChannels, restoreMemberChannels } = await import('../dist/src/utils/ChannelMask.js');
+
+test('Ami : période d\'arrivée et droit de décider', () => {
+    const DAY = 86_400_000;
+    assert.equal(isFreshArrival(1_000, 1_000 + 2 * DAY, 7 * DAY), true);
+    assert.equal(isFreshArrival(1_000, 1_000 + 8 * DAY, 7 * DAY), false);
+    assert.equal(isFreshArrival(null, 5, 7 * DAY), false);
+    assert.equal(canDecideAmi(['rh'], 'rh', false), true);
+    assert.equal(canDecideAmi(['x'], 'rh', false), false);
+    assert.equal(canDecideAmi(['x'], 'rh', true), true);
+    assert.equal(canDecideAmi(['x'], '', false), false);
+});
+
+// Salons factices : `visible` = ce que voient @everyone et le rôle Ami.
+function maskFixture(specs) {
+    const edits = [];
+    const everyone = { id: 'guild' }, role = { id: 'ami' };
+    const channels = new Collection(specs.map(s => {
+        const overwrites = new Collection(s.own ? [['alice', s.own]] : []);
+        const channel = {
+            id: s.id, type: s.type ?? ChannelType.GuildText, parentId: s.parentId ?? null,
+            permissionsFor: r => ({ has: () => (r === everyone ? s.everyone : s.role) }),
+            permissionOverwrites: {
+                cache: overwrites,
+                async edit(id, perms) {
+                    edits.push([s.id, perms.ViewChannel]);
+                    overwrites.set(id, { allow: { has: () => perms.ViewChannel === true, bitfield: perms.ViewChannel === true ? 1n : 0n }, deny: { has: () => perms.ViewChannel === false, bitfield: perms.ViewChannel === false ? 1n : 0n } });
+                    return channel;
+                },
+                async delete(id) { edits.push([s.id, 'delete']); overwrites.delete(id); },
+            },
+        };
+        return [s.id, channel];
+    }));
+    const guild = { roles: { everyone }, channels: { async fetch() { return channels; } } };
+    return { guild, role, edits };
+}
+
+test('Ami : seuls les salons ouverts par le rôle (et pas par @everyone) sont masqués, hors salons exclus', async () => {
+    const f = maskFixture([
+        { id: 'accueil', everyone: true, role: true },
+        { id: 'discussion', everyone: false, role: true },
+        { id: 'ops', everyone: false, role: false },
+        { id: 'assistance', everyone: false, role: true },
+    ]);
+    const saved = await maskMemberChannels(f.guild, 'alice', f.role, {}, { skip: c => c.id === 'assistance', reason: 'test', onlyBeyondEveryone: true });
+    assert.deepEqual(Object.keys(saved), ['discussion']);
+    assert.deepEqual(f.edits, [['discussion', false]]);
+    assert.deepEqual(saved.discussion, { hadOverwrite: false, viewChannel: null });
+});
+
+test('Ami : le rétablissement lève le masquage et supprime le droit individuel vide', async () => {
+    const f = maskFixture([{ id: 'discussion', everyone: false, role: true }]);
+    const saved = await maskMemberChannels(f.guild, 'alice', f.role, {}, { skip: () => false, reason: 'test', onlyBeyondEveryone: true });
+    f.edits.length = 0;
+    await restoreMemberChannels(f.guild, 'alice', saved, 'test');
+    assert.deepEqual(f.edits, [['discussion', null], ['discussion', 'delete']]);
+    assert.deepEqual(saved, {});
+});
+
+test('Ami : un droit individuel d\'origine est remis tel quel', async () => {
+    const f = maskFixture([{ id: 'discussion', everyone: false, role: true, own: { allow: { has: () => true, bitfield: 1n }, deny: { has: () => false, bitfield: 0n } } }]);
+    const saved = await maskMemberChannels(f.guild, 'alice', f.role, {}, { skip: () => false, reason: 'test', onlyBeyondEveryone: true });
+    assert.deepEqual(saved.discussion, { hadOverwrite: true, viewChannel: true });
+    f.edits.length = 0;
+    await restoreMemberChannels(f.guild, 'alice', saved, 'test');
+    assert.deepEqual(f.edits, [['discussion', true]]);
+});
+
+test('Ami : sans type « Ami », ni masquage ni ticket', async () => {
+    const f = fixture({ types: [autre], settings, motifRoles: ['ami'] });
+    f.member.joinedTimestamp = Date.now();
+    f.member.guild = f.bot.guild;
+    f.bot.guild.channels.fetch = async () => { throw new Error('ne doit pas masquer'); };
+    await f.manager.onAmiRoleAdded(f.member);
+    assert.equal(f.created.length, 0);
+});
+
+test('Ami : un rôle donné à un ancien membre n\'ouvre rien', async () => {
+    const ami = Object.assign(new TicketType('Ami', 0n), { id: 4, roleAuth: 'rh' });
+    const f = fixture({ types: [ami], settings, motifRoles: ['ami'] });
+    f.member.joinedTimestamp = Date.now() - 30 * 86_400_000;
+    f.bot.guild.channels.fetch = async () => { throw new Error('ne doit pas masquer'); };
+    await f.manager.onAmiRoleAdded(f.member);
+    assert.equal(f.created.length, 0);
+});
+
 // --- Types sélectionnables à la création ---
 const { selectableTicketTypes } = await import('../dist/src/utils/TicketAccess.js');
 

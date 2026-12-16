@@ -22,6 +22,20 @@ export function mentionsToAdd(mentions: Collection<string, User>, authorId: stri
         .slice(0, MAX_MENTIONS_PER_MESSAGE);
 }
 
+/** Nom (insensible à la casse) du type de ticket de vérification d'un Ami. */
+export const AMI_TICKET_TYPE_NAME = 'ami';
+
+/** Le rôle Ami n'est vérifié par le bot que s'il arrive pendant la période d'arrivée : donné à la main à un ancien membre, il vaut vérification. */
+export function isFreshArrival(joinedTimestamp: number | null | undefined, now: number, arrivalMs: number): boolean {
+    return joinedTimestamp != null && now - joinedTimestamp < arrivalMs;
+}
+
+/** Peut valider ou refuser un Ami : le rôle d'accès du type de ticket (RH) ou un administrateur (donc l'EM). */
+export function canDecideAmi(roleIds: Iterable<string>, roleAuth: string | null | undefined, isAdministrator: boolean): boolean {
+    if (isAdministrator) return true;
+    return !!roleAuth && new Set(roleIds).has(roleAuth);
+}
+
 /** Types que les membres peuvent choisir à la création d'un ticket (les autres restent réservés au bot). */
 export function selectableTicketTypes<T extends { userSelectable?: boolean }>(types: T[]): T[] {
     return types.filter(type => type.userSelectable !== false);
