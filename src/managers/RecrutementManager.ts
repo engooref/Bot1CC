@@ -36,7 +36,7 @@ export function recruitmentTarget(action: string, status: RecrutementStatus): Re
         // Plan RH : l'entretien validé donne tout de suite [C-1CC] et le rôle Candidat ; le mentor est choisi ensuite par les RH.
         return 'candidate';
     }
-    if (action === RecruitmentActions.ConfirmRefuse && (status === 'waiting_rsi' || status === 'review' || status === 'postulant')) {
+    if (action === RecruitmentActions.ConfirmRefuse && (status === 'waiting_rsi' || status === 'review' || status === 'postulant' || status === 'candidate')) {
         return 'refused';
     }
     throw new Error('Cette action ne correspond plus à l’état de la demande.');
@@ -242,6 +242,7 @@ export class RecrutementManager {
             if (target === 'postulant' && !demande.submittedAt) {
                 demande.submittedAt = new Date();
             }
+            if (target === 'postulant' && actorId !== this.bot.user?.id) demande.mentorship = { ...demande.mentorship, rhOwnerId: actorId };
             demande.decisions.push({ from: demande.status, to: target, actorId, at: new Date().toISOString(), reason });
             await entityManager.flush();
         });
@@ -444,14 +445,22 @@ export class RecrutementManager {
             return;
         }
         if (target === 'integrated') {
-            // Membre accepté : seul le rôle Candidat, devenu inutile, est retiré (Membre et [1CC] sont posés par le site).
+            // Membre accepté : le rôle Candidat, devenu inutile, est retiré et le pseudo passe à [1CC] (Membre et rang sont posés par le site).
             const candidateRoleId = await settingsService.getString(SettingKeys.bot.recrutement.roleCandidat);
-            if (!candidateRoleId) return;
             const member = await this.bot.guild.members.fetch({ user: demande.applicantId, force: true }).catch((err: { code?: number }) => {
                 if (err.code === 10007) return null;
                 throw err;
             });
-            if (member?.roles.cache.has(candidateRoleId)) await member.roles.remove(candidateRoleId, 'Admission finalisée');
+            if (!member) return;
+            if (candidateRoleId && member.roles.cache.has(candidateRoleId)) await member.roles.remove(candidateRoleId, 'Admission finalisée');
+            const nickname = recruitmentNickname(member.displayName, '[1CC]');
+            if (nickname !== member.displayName) {
+                try {
+                    await member.setNickname(nickname, 'Admission finalisée');
+                } catch (error) {
+                    await this.logger.error({ err: error, memberId: member.id }, 'Impossible de modifier le pseudonyme du membre');
+                }
+            }
             return;
         }
         const ticket = await this.getTextChannel(demande.channelId!);
@@ -750,6 +759,9 @@ export class RecrutementManager {
         if (demande.submittedAt) {
             embed.addFields({ name: 'Dépôt déclaré', value: demande.submittedAt.toISOString() });
         }
+        if (demande.mentorship?.rhOwnerId) {
+            embed.addFields({ name: 'RH qui suit le dossier', value: `<@${demande.mentorship.rhOwnerId}>`, inline: true });
+        }
         if (demande.candidateAt) {
             embed.addFields({ name: 'Passage Candidat', value: demande.candidateAt.toISOString() });
         }
@@ -777,6 +789,15 @@ export class RecrutementManager {
         await entityManager.flush();
     }
 
+    /** Refus d'un Candidat : motif obligatoire, suivi de parrainage clôturé avant le changement de statut (comme depuis le site). */
+    private async closeMentoringBeforeRefusal(demandeId: number, interaction: ButtonInteraction | ModalSubmitInteraction) {
+        const demande = await this.bot.db.getEm().findOneOrFail(RecrutementDemande, { id: demandeId, guildId: this.bot.guild.id });
+        if (demande.status !== 'candidate') return;
+        const reason = interaction.isModalSubmit() ? interaction.fields.getTextInputValue('reason').trim() : '';
+        if (!reason) throw new Error('Le motif est obligatoire pour refuser un Candidat.');
+        await this.bot.parrainageManager?.closeForRequest(demandeId, interaction.user.id, 'Candidature refusée par les RH');
+    }
+
     private async recordDecision(demandeId: number, interaction: ButtonInteraction | ModalSubmitInteraction, data: Record<string, unknown>) {
         await this.withLockedRequest(demandeId, async (demande, entityManager) => {
             const member = await this.bot.guild.members.fetch({ user: interaction.user.id, force: true });
@@ -799,6 +820,7 @@ export class RecrutementManager {
             if (target === 'review' || (target === 'postulant' && !demande.submittedAt)) {
                 demande.submittedAt = new Date();
             }
+            if (target === 'postulant') demande.mentorship = { ...demande.mentorship, rhOwnerId: member.id };
             demande.decisions.push({ from: demande.status, to: target, actorId: member.id, at: new Date().toISOString(),
                 reason: interaction.isModalSubmit() ? interaction.fields.getTextInputValue('reason').trim() : undefined });
             await entityManager.flush();
@@ -851,6 +873,7 @@ export class RecrutementManager {
             }
             const demandeId = data.demandeId;
             await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+            if (interaction.customId === RecruitmentActions.ConfirmRefuse) await this.closeMentoringBeforeRefusal(demandeId, interaction);
             await this.recordDecision(demandeId, interaction, data);
             await this.resume(demandeId);
             if (interaction.customId === RecruitmentActions.Interview && this.bot.parrainageManager) {

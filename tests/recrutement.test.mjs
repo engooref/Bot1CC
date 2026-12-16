@@ -144,9 +144,9 @@ function fixture({ status = 'waiting_rsi', legacy = false, noRequest = false } =
     bot.recrutementManager = manager;
     const scheduler = Object.assign(Object.create(SchedulerRH.prototype), { bot, checking: false, logger: { async error() {} } });
     manager.logger = { async error() {}, async warn() {}, async info() {} };
-    function interaction(action, actor = ids.rh, modal = false) {
+    function interaction(action, actor = ids.rh, modal = false, reason = 'Dossier non retenu') {
         const i = { guildId: ids.guild, channelId: ids.ticket, user: { id: actor }, customId: action, deferred: false, replied: false,
-            fields: { getTextInputValue: () => 'Dossier non retenu' }, isButton: () => !modal, isModalSubmit: () => modal,
+            fields: { getTextInputValue: () => reason }, isButton: () => !modal, isModalSubmit: () => modal,
             async deferReply() { i.deferred = true; }, async editReply(value) { i.response = value; },
             async reply(value) { i.replied = true; i.response = value; },
             async fetchReply() { return { id: id(++serial), channelId: ids.ticket }; },
@@ -154,8 +154,8 @@ function fixture({ status = 'waiting_rsi', legacy = false, noRequest = false } =
         };
         return i;
     }
-    const run = async (action, actor, modal = false, extra = {}) => {
-        const i = interaction(action, actor, modal); await manager.handler(i, { demandeId: 1, guildId: ids.guild, ...extra }); return i;
+    const run = async (action, actor, modal = false, extra = {}, reason) => {
+        const i = interaction(action, actor, modal, reason); await manager.handler(i, { demandeId: 1, guildId: ids.guild, ...extra }); return i;
     };
     return { d, bot, em, manager, scheduler, applicant, operations, contexts, requests, run, interaction, profile, channels, makeChannel,
         failUser: v => failUser = v, failNickname: v => failNickname = v, failChannelCreation: v => failChannelCreation = v, failMessage: v => failMessage = v };
@@ -319,7 +319,8 @@ test('vues de fin sans décisions, préfixes connus uniquement et longueur Disco
     const f = fixture({ status: 'candidate' });
     const actions = View.staff(f.bot, f.d).rows.flatMap(row => row.components).map(c => c.data.custom_id);
     assert.ok(actions.includes('parrain_staff'));
-    assert.ok(!actions.includes(A.Interview) && !actions.includes(A.Refuse));
+    assert.ok(!actions.includes(A.Interview));
+    assert.ok(actions.includes(A.Refuse), 'un Candidat peut être refusé depuis la fiche RH');
     assert.equal(recruitmentNickname('[P] [A] Alice', '[C-1CC]'), '[C-1CC] Alice');
     assert.equal(recruitmentNickname('[Autre] Alice', '[P]'), '[P] [Autre] Alice');
     assert.equal(recruitmentNickname('x'.repeat(50), '[P]').length, 32);
@@ -661,7 +662,7 @@ test('fiche RH Candidat : accès au parrainage et lien sans contexte invalide', 
     const message = await View.staff(f.bot, f.d).send(f.channels.get(ids.channelRh), { content: 'Candidature validée' });
     const components = message.components.flatMap(row => row.components);
     assert.ok(components.some(c => c.data.url));
-    assert.deepEqual(f.contexts.map(c => c.customId).sort(), ['parrain_directory', 'parrain_staff', 'parrain_validate']);
+    assert.deepEqual(f.contexts.map(c => c.customId).sort(), ['parrain_directory', 'parrain_staff', 'parrain_validate', A.Refuse].sort());
     assert.ok(f.contexts.every(c => typeof c.customId === 'string'));
 });
 
@@ -1679,4 +1680,49 @@ test('annonce : absente une fois le ticket supprimé et pour un dossier encore o
     assert.equal(closedTicketNotice(closedDemande('refused', at, { mentorship: { ticketDeletedAt: '2026-11-05T00:00:00.000Z' } }), 30), null);
     assert.equal(closedTicketNotice(closedDemande('review', at), 30), null);
     assert.equal(closedTicketNotice(closedDemande('refused', null), 30), null);
+});
+
+
+test("rappel d'entretien : deux rappels (3 j puis 6 j) puis arrêt, sans échéance affichée", async () => {
+    const { nextDeadline, MAX_INTERVIEW_REMINDERS } = await import('../dist/src/managers/schedulers/SchedulerRH.js');
+    assert.equal(MAX_INTERVIEW_REMINDERS, 2);
+    const once = postulant({ mentorship: { interviewRemindedAt: new Date(since + 3 * DAY).toISOString(), interviewReminderCount: 1 } });
+    assert.equal(interviewReminderDue(once, since + 6 * DAY, 3), true);
+    const twice = postulant({ mentorship: { interviewRemindedAt: new Date(since + 6 * DAY).toISOString(), interviewReminderCount: 2 } });
+    assert.equal(interviewReminderDue(twice, since + 60 * DAY, 3), false);
+    const delays = { inactivityDays: 7, interviewDays: 3, mentorWaitDays: 2, periodDays: 14, mentorReminderDays: 3, retentionDays: 7 };
+    assert.equal(nextDeadline({ ...twice, lastActivityAt: new Date(since), channelId: ids.ticket }, delays), null);
+    assert.ok(nextDeadline({ ...once, lastActivityAt: new Date(since), channelId: ids.ticket }, delays));
+});
+
+test("finalisation : le pseudo du Candidat passe à [1CC] et le rôle Candidat est retiré (même sans appel du site)", async () => {
+    const f = fixture({ status: 'candidate' });
+    f.applicant.displayName = '[C-1CC] Alice';
+    f.applicant.roles.cache.set(ids.candidate, { id: ids.candidate });
+    f.bot.parrainageManager = { async closeForRequest() {} };
+    await f.manager.applySiteDecision(ids.applicant, 'accepted', ids.rh);
+    assert.equal(f.d.status, 'integrated');
+    assert.equal(f.applicant.displayName, '[1CC] Alice');
+    assert.equal(f.applicant.roles.cache.has(ids.candidate), false);
+});
+
+test('refus d\'un Candidat depuis la fiche RH : motif obligatoire, parrainage clôturé puis refus', async () => {
+    const f = fixture({ status: 'candidate' });
+    const closed = [];
+    f.bot.parrainageManager = { async closeForRequest(...args) { closed.push(args); } };
+    const without = await f.run(A.ConfirmRefuse, ids.rh, true, { actorId: ids.rh, expectedStatus: 'candidate' }, '');
+    assert.match(without.response.content, /motif est obligatoire/);
+    assert.equal(f.d.status, 'candidate');
+    assert.deepEqual(closed, []);
+    await f.run(A.ConfirmRefuse, ids.rh, true, { actorId: ids.rh, expectedStatus: 'candidate' }, 'Comportement en vocal');
+    assert.equal(f.d.status, 'refused');
+    assert.deepEqual(closed, [[1, ids.rh, 'Candidature refusée par les RH']]);
+    assert.equal(f.d.decisions.at(-1).reason, 'Comportement en vocal');
+});
+
+test('RH qui suit le dossier : celui qui valide la candidature RSI est enregistré', async () => {
+    const f = fixture({ status: 'review' });
+    await f.run(A.Validate, ids.rh);
+    assert.equal(f.d.status, 'postulant');
+    assert.equal(f.d.mentorship.rhOwnerId, ids.rh);
 });

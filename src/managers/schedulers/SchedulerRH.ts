@@ -20,6 +20,8 @@ export function recruitmentExpired(demande: RecrutementDemande, now: number, tim
 
 const DAY = 24 * 60 * 60 * 1000;
 const DEFAULT_INTERVIEW_REMINDER_DAYS = 3;
+/** Plan RH : un rappel à 3 j puis un à 6 j (deux rappels), puis arrêt. */
+export const MAX_INTERVIEW_REMINDERS = 2;
 
 /** Date d'entrée dans l'étape Postulant, déduite de l'historique ; undefined si inconnue. */
 export function postulantSince(demande: Pick<RecrutementDemande, 'decisions'>): number | undefined {
@@ -34,6 +36,7 @@ export function postulantSince(demande: Pick<RecrutementDemande, 'decisions'>): 
 
 export function interviewReminderDue(demande: Pick<RecrutementDemande, 'status' | 'pendingStatus' | 'decisions' | 'mentorship'>, now: number, days: number): boolean {
     if (demande.status !== 'postulant' || demande.pendingStatus) return false;
+    if ((demande.mentorship?.interviewReminderCount ?? 0) >= MAX_INTERVIEW_REMINDERS) return false;
     const since = postulantSince(demande);
     if (since === undefined) return false;
     const last = demande.mentorship?.interviewRemindedAt ? Date.parse(demande.mentorship.interviewRemindedAt) : NaN;
@@ -60,6 +63,7 @@ export function nextDeadline(d: Pick<RecrutementDemande, 'status' | 'pendingStat
         case 'waiting_rsi': case 'review':
             return at(d.lastActivityAt.getTime() + daysToMs(delays.inactivityDays), 'ticket_inactivity');
         case 'postulant': {
+            if ((d.mentorship?.interviewReminderCount ?? 0) >= MAX_INTERVIEW_REMINDERS) return null;
             const base = validTime(d.mentorship?.interviewRemindedAt) ?? postulantSince(d);
             return at(base === undefined ? undefined : base + delays.interviewDays * DAY, 'interview_reminder');
         }
@@ -208,7 +212,7 @@ export class SchedulerRH {
         if (!interviewReminderDue(demande, now, days)) return;
         const waited = Math.floor((now - postulantSince(demande)!) / DAY);
         await notifyRH(this.bot.guild, demande, `Le dossier de <@${demande.applicantId}> attend un entretien depuis ${waited} jours.\n${staffLink(demande)}`);
-        demande.mentorship = { ...demande.mentorship, interviewRemindedAt: new Date(now).toISOString() };
+        demande.mentorship = { ...demande.mentorship, interviewRemindedAt: new Date(now).toISOString(), interviewReminderCount: (demande.mentorship?.interviewReminderCount ?? 0) + 1 };
     }
 
     private async alreadyMember(demande: RecrutementDemande): Promise<boolean> {
